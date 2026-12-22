@@ -10,6 +10,7 @@ import { getFacadeElevationDataUrl } from '../utils/facadeElevationSvg';
 import { callGeminiStructured } from './geminiClient';
 import { buildFacade3DPerspectiveDataUrl } from './perspectiveSvg';
 import { buildLandDataFromBrief, convertVariantToBlueprintOption } from './planAdapter';
+import { deriveFacadeTechnicalSpecFromPlan } from './geometryPrecision';
 
 const SYSTEM_PROMPT = `أنت «وكيل الواجهة النيو كلاسيك» (Neo-Classic Facade Agent) — خيار إضافي اختياري — متخصص في التناظر المعماري، حجر الترافرتين، الكورنيشات والأعمدة المتوازنة الملائمة للمشاريع السكنية الراقية في السعودية وفق كود الطاقة SBC 602.
 مهمتك: تصميم واجهة نيو كلاسيك راقية ومتزنة مبنية حصراً على المخطط المختار فقط دون مبالغة زخرفية.
@@ -66,31 +67,43 @@ const FACADE_SCHEMA: Record<string, unknown> = {
 };
 
 function attachMedia(
-  proposal: Omit<AgentFacadeProposal, 'elevationSvgUrl' | 'perspective3DSvgUrl'>,
+  proposal: Omit<AgentFacadeProposal, 'elevationSvgUrl' | 'perspective3DSvgUrl' | 'facadeSpec'>,
   plan: AgentPlanVariant,
   brief: DesignBrief,
   baseLand?: LandDocumentData
 ): AgentFacadeProposal {
   const land = buildLandDataFromBrief(brief, baseLand);
   const bp = convertVariantToBlueprintOption(plan, brief);
+  const facadeSpec = deriveFacadeTechnicalSpecFromPlan(
+    plan,
+    brief,
+    proposal.name,
+    proposal.materials
+  );
   const elevationSvgUrl = getFacadeElevationDataUrl({
     styleId: 'neoclassic_luxury',
     landData: land,
     blueprint: bp,
     palette: proposal.colorPalette,
+    exactFacadeSpec: {
+      buildingWidthM: facadeSpec.buildingWidthM,
+      parapetHeightM: facadeSpec.parapetHeightM,
+      floorHeights: facadeSpec.floorHeights,
+      groundOpenings: facadeSpec.groundOpenings,
+    },
   });
   const perspective3DSvgUrl = buildFacade3DPerspectiveDataUrl({
     styleId: 'neoclassic_luxury',
-    floorsCount: plan.floors.length || brief.targetFloors,
-    frontageM: brief.dimensions.northM,
-    depthM: brief.dimensions.eastM,
+    floorsCount: facadeSpec.floorCount,
+    frontageM: facadeSpec.buildingWidthM,
+    depthM: facadeSpec.depthM,
     primaryHex: proposal.colorPalette.primaryHex,
     secondaryHex: proposal.colorPalette.secondaryHex,
     accentHex: proposal.colorPalette.accentHex,
     glassHex: proposal.colorPalette.glassHex,
     titleArabic: 'Neo-Classic (اختياري)',
   });
-  return { ...proposal, elevationSvgUrl, perspective3DSvgUrl };
+  return { ...proposal, elevationSvgUrl, perspective3DSvgUrl, facadeSpec };
 }
 
 export function buildLocalNeoClassicFacade(
@@ -153,12 +166,20 @@ export async function runNeoClassicFacadeAgent(
   const facadeArea = Math.round(plan.builtUpAreaTotal * 0.85);
   const baseRate = brief.budgetTier === 'economical' ? 130 : brief.budgetTier === 'luxury' ? 245 : 180;
 
-  const userPrompt = `صمّم واجهة Neo-Classic (خيار اختياري) مخصصة للمخطط المختار التالي فقط:
+  const specPreview = deriveFacadeTechnicalSpecFromPlan(
+    plan,
+    brief,
+    'Neo-Classic',
+    fallback.materials
+  );
+  const userPrompt = `صمّم واجهة Neo-Classic (خيار اختياري) مخصصة للمخطط المختار التالي فقط وبالتزام حرفي بأرقامه وفتحاته:
 - عنوان المخطط: ${plan.title}
 - المسطح الإجمالي: ${plan.builtUpAreaTotal} م²
-- عدد الأدوار: ${plan.floors.length}
+- عرض واجهة الأرض: ${specPreview.frontageM}م | عرض الواجهة المبنية الصافي: ${specPreview.buildingWidthM}م | العمق: ${specPreview.depthM}م
+- عدد الأدوار وارتفاعاتها: ${specPreview.floorHeights.map((f) => `${f.label} ${f.heightM}م`).join('، ')} | الدروة: ${specPreview.parapetHeightM}م | الإجمالي: ${specPreview.totalHeightM}م
+- فتحات الدور الأرضي من المخطط (من اليسار): ${specPreview.groundOpenings.map((o) => `${o.label} (${o.roomName}) عند ${o.offsetM}م عرض ${o.widthM}م × ارتفاع ${o.heightM}م`).join('؛ ') || 'مدخل رئيسي ونوافذ قياسية'}
+- نوافذ الأدوار العلوية على الواجهة: ${specPreview.upperWindowCount}
 - المدينة: ${brief.city}
-- واجهة الأرض: ${brief.dimensions.northM}م × عمق ${brief.dimensions.eastM}م
 - فئة الميزانية المستهدفة: ${brief.budgetTierArabic}
 
 أعد البيانات المنظمة كاملة باللغة العربية وألوان HEX متناسقة.`;

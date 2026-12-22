@@ -10,6 +10,7 @@ import { getFacadeElevationDataUrl } from '../utils/facadeElevationSvg';
 import { callGeminiStructured } from './geminiClient';
 import { buildFacade3DPerspectiveDataUrl } from './perspectiveSvg';
 import { buildLandDataFromBrief, convertVariantToBlueprintOption } from './planAdapter';
+import { deriveFacadeTechnicalSpecFromPlan } from './geometryPrecision';
 
 const SYSTEM_PROMPT = `أنت «وكيل الواجهة المودرن الفاخرة» (Modern Luxury Facade Agent) متخصص في العمارة السكنية والتجارية المعاصرة بالمملكة العربية السعودية وفق كود الطاقة SBC 602.
 مهمتك: تصميم مقترح واجهة واحدة فاخرة حديثة مبنية حصراً على أبعاد وعدد أدوار المخطط المختار فقط، وتقديم لوحة مواد وألوان HEX، استراتيجية إضاءة معمارية، مبرر تصميمي قصير، ومضاعف تكلفة نسبي واقعي.
@@ -66,31 +67,43 @@ const FACADE_SCHEMA: Record<string, unknown> = {
 };
 
 function attachMedia(
-  proposal: Omit<AgentFacadeProposal, 'elevationSvgUrl' | 'perspective3DSvgUrl'>,
+  proposal: Omit<AgentFacadeProposal, 'elevationSvgUrl' | 'perspective3DSvgUrl' | 'facadeSpec'>,
   plan: AgentPlanVariant,
   brief: DesignBrief,
   baseLand?: LandDocumentData
 ): AgentFacadeProposal {
   const land = buildLandDataFromBrief(brief, baseLand);
   const bp = convertVariantToBlueprintOption(plan, brief);
+  const facadeSpec = deriveFacadeTechnicalSpecFromPlan(
+    plan,
+    brief,
+    proposal.name,
+    proposal.materials
+  );
   const elevationSvgUrl = getFacadeElevationDataUrl({
     styleId: 'modern_luxury',
     landData: land,
     blueprint: bp,
     palette: proposal.colorPalette,
+    exactFacadeSpec: {
+      buildingWidthM: facadeSpec.buildingWidthM,
+      parapetHeightM: facadeSpec.parapetHeightM,
+      floorHeights: facadeSpec.floorHeights,
+      groundOpenings: facadeSpec.groundOpenings,
+    },
   });
   const perspective3DSvgUrl = buildFacade3DPerspectiveDataUrl({
     styleId: 'modern_luxury',
-    floorsCount: plan.floors.length || brief.targetFloors,
-    frontageM: brief.dimensions.northM,
-    depthM: brief.dimensions.eastM,
+    floorsCount: facadeSpec.floorCount,
+    frontageM: facadeSpec.buildingWidthM,
+    depthM: facadeSpec.depthM,
     primaryHex: proposal.colorPalette.primaryHex,
     secondaryHex: proposal.colorPalette.secondaryHex,
     accentHex: proposal.colorPalette.accentHex,
     glassHex: proposal.colorPalette.glassHex,
     titleArabic: 'Modern Luxury',
   });
-  return { ...proposal, elevationSvgUrl, perspective3DSvgUrl };
+  return { ...proposal, elevationSvgUrl, perspective3DSvgUrl, facadeSpec };
 }
 
 export function buildLocalModernLuxuryFacade(
@@ -153,13 +166,20 @@ export async function runModernLuxuryFacadeAgent(
   const facadeArea = Math.round(plan.builtUpAreaTotal * 0.85);
   const baseRate = brief.budgetTier === 'economical' ? 130 : brief.budgetTier === 'luxury' ? 245 : 180;
 
-  const userPrompt = `صمّم واجهة Modern Luxury مخصصة للمخطط المختار التالي فقط:
+  const specPreview = deriveFacadeTechnicalSpecFromPlan(
+    plan,
+    brief,
+    'Modern Luxury',
+    fallback.materials
+  );
+  const userPrompt = `صمّم واجهة Modern Luxury مخصصة للمخطط المختار التالي فقط وبالتزام حرفي بأرقامه وفتحاته:
 - عنوان المخطط: ${plan.title}
-- الاستراتيجية: ${plan.strategy}
 - المسطح الإجمالي: ${plan.builtUpAreaTotal} م²
-- عدد الأدوار: ${plan.floors.length}
+- عرض واجهة الأرض: ${specPreview.frontageM}م | عرض الواجهة المبنية الصافي: ${specPreview.buildingWidthM}م | العمق: ${specPreview.depthM}م
+- عدد الأدوار وارتفاعاتها: ${specPreview.floorHeights.map((f) => `${f.label} ${f.heightM}م`).join('، ')} | الدروة: ${specPreview.parapetHeightM}م | الإجمالي: ${specPreview.totalHeightM}م
+- فتحات الدور الأرضي من المخطط (من اليسار): ${specPreview.groundOpenings.map((o) => `${o.label} (${o.roomName}) عند ${o.offsetM}م عرض ${o.widthM}م × ارتفاع ${o.heightM}م`).join('؛ ') || 'مدخل رئيسي ونوافذ قياسية'}
+- نوافذ الأدوار العلوية على الواجهة: ${specPreview.upperWindowCount}
 - المدينة: ${brief.city}
-- واجهة الأرض: ${brief.dimensions.northM}م × عمق ${brief.dimensions.eastM}م
 - فئة الميزانية المستهدفة: ${brief.budgetTierArabic}
 
 أعد البيانات المنظمة كاملة باللغة العربية وألوان HEX متناسقة.`;

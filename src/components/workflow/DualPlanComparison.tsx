@@ -137,9 +137,23 @@ export const DualPlanComparison: React.FC<DualPlanComparisonProps> = ({
                 </div>
               </div>
 
-              {/* SVG Floor Plan */}
+              {/* SVG Floor Plan (TO SCALE) */}
               {activeFloor && (
-                <PlanSvgCanvas floor={activeFloor} brief={brief} accentHex={accentHex} />
+                <div className="space-y-1.5">
+                  <PlanSvgCanvas floor={activeFloor} brief={brief} accentHex={accentHex} />
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0A0F1C] border border-[#1E293B] text-[10px] font-mono text-[#CBD5E1]">
+                    <span>
+                      مجموع الأدوار ={' '}
+                      <strong className="text-[#F59E0B]">
+                        {Math.round(plan.floors.reduce((s, f) => s + f.builtUpArea, 0) * 10) / 10} م²
+                      </strong>{' '}
+                      / المخطط: {plan.builtUpAreaTotal} م²
+                    </span>
+                    <span>
+                      الارتفاع الكلي: <strong className="text-[#38BDF8]">{plan.maxHeightEstimateM}م</strong>
+                    </span>
+                  </div>
+                </div>
               )}
 
               {/* Pros & Tradeoffs */}

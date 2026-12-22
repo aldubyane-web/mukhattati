@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Box, CheckCircle2, Image as ImageIcon, Loader2, Palette, RefreshCw } from 'lucide-react';
+import { Box, Check, CheckCircle2, Copy, FileText, Image as ImageIcon, Loader2, Palette, RefreshCw, Ruler } from 'lucide-react';
 import { FacadeStyleType } from '../../types';
 import { AgentFacadeProposal, AgentPlanVariant } from '../../types/agents';
 import { AgentSourceBadge, ConceptDisclaimerBanner } from './AgentBadge';
@@ -35,9 +35,20 @@ export const FacadeStudioPanel: React.FC<FacadeStudioPanelProps> = ({
   onRegenerateFacade,
   onSelectFacade,
 }) => {
-  const [viewMode, setViewMode] = useState<'elevation' | 'perspective'>('perspective');
+  const [viewMode, setViewMode] = useState<'elevation' | 'perspective'>('elevation');
+  const [copiedStyle, setCopiedStyle] = useState<string | null>(null);
   const activeList = STYLE_ORDER.filter((s) => !s.isOptional || includeNeoClassic);
   const anyLoading = Object.values(loadingMap).some(Boolean);
+
+  const handleCopyPrompt = (styleId: string, prompt: string) => {
+    try {
+      navigator.clipboard?.writeText(prompt);
+      setCopiedStyle(styleId);
+      setTimeout(() => setCopiedStyle((prev) => (prev === styleId ? null : prev)), 1800);
+    } catch {
+      // Clipboard may be unavailable inside restricted iframes
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -173,7 +184,7 @@ export const FacadeStudioPanel: React.FC<FacadeStudioPanelProps> = ({
 
                 {proposal && (
                   <>
-                    {/* Media preview */}
+                    {/* Media preview + Compact Facade Data Card */}
                     <div className="rounded-xl overflow-hidden border border-[#1E293B] bg-[#070B14] aspect-[16/10] flex items-center justify-center">
                       <img
                         src={
@@ -185,6 +196,102 @@ export const FacadeStudioPanel: React.FC<FacadeStudioPanelProps> = ({
                         className="w-full h-full object-contain"
                       />
                     </div>
+
+                    {proposal.facadeSpec && (
+                      <div className="rounded-xl bg-[#0A0F1C] border border-[#38BDF8]/30 p-3 space-y-2 text-[10.5px]">
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#1E293B]">
+                          <span className="font-black text-[#38BDF8] flex items-center gap-1">
+                            <Ruler className="w-3.5 h-3.5" />
+                            <span>بطاقة بيانات الواجهة (من المخطط المختار)</span>
+                          </span>
+                          <span className="font-mono text-[#F59E0B] font-bold">
+                            {proposal.facadeSpec.buildingWidthM}م × {proposal.facadeSpec.totalHeightM}م
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                          <div>
+                            <span className="text-[#94A3B8]">العرض الصافي / الأرض: </span>
+                            <strong className="font-mono text-[#F8F9FF]">
+                              {proposal.facadeSpec.buildingWidthM}م / {proposal.facadeSpec.frontageM}م
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-[#94A3B8]">الأدوار والارتفاع: </span>
+                            <strong className="font-mono text-[#F8F9FF]">
+                              {proposal.facadeSpec.floorCount} أدوار · {proposal.facadeSpec.totalHeightM}م
+                            </strong>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[#94A3B8]">تفصيل الارتفاعات: </span>
+                            <span className="font-mono text-[#CBD5E1]">
+                              {proposal.facadeSpec.floorHeights.map((f) => `${f.label} ${f.heightM}م`).join(' + ')} + دروة {proposal.facadeSpec.parapetHeightM}م
+                            </span>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[#94A3B8]">النمط: </span>
+                            <strong className="text-[#F8F9FF]">{proposal.facadeSpec.styleName}</strong>
+                          </div>
+                          <div className="col-span-2">
+                            <span className="text-[#94A3B8]">المواد: </span>
+                            <span className="text-[#CBD5E1]">
+                              {proposal.materialPalette.map((m) => m.name).slice(0, 3).join(' · ')}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Ground-floor openings extracted from selected plan */}
+                        <div className="pt-1.5 border-t border-[#1E293B] space-y-1">
+                          <div className="text-[10px] font-bold text-emerald-300">
+                            فتحات الدور الأرضي ({proposal.facadeSpec.groundOpenings.length} فتحات على الواجهة الأمامية):
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {proposal.facadeSpec.groundOpenings.map((op) => (
+                              <span
+                                key={op.id}
+                                className="px-1.5 py-0.5 rounded bg-[#131A2A] border border-[#1E293B] text-[9.5px] font-mono text-[#E2E8F0]"
+                                title={op.roomName}
+                              >
+                                {op.label} ({op.widthM.toFixed(1)}×{op.heightM.toFixed(1)}م @ {op.offsetM.toFixed(1)}م)
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Exact numeric image generation prompt */}
+                        <details className="pt-1 border-t border-[#1E293B]">
+                          <summary className="cursor-pointer text-[10px] font-bold text-[#F59E0B] flex items-center gap-1 select-none">
+                            <FileText className="w-3 h-3" />
+                            <span>عرض موجّه توليد الصورة بالأرقام الدقيقة</span>
+                          </summary>
+                          <div className="mt-1.5 p-2 rounded-lg bg-[#070B14] border border-[#1E293B] space-y-1.5">
+                            <p
+                              dir="ltr"
+                              className="text-[9.5px] font-mono text-[#CBD5E1] leading-relaxed break-words"
+                            >
+                              {proposal.facadeSpec.imagePrompt}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyPrompt(meta.id, proposal.facadeSpec!.imagePrompt)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1E293B] hover:bg-[#334155] text-[9.5px] font-bold text-[#F8F9FF] cursor-pointer"
+                            >
+                              {copiedStyle === meta.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span>تم النسخ</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>نسخ الموجّه</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </details>
+                      </div>
+                    )}
 
                     <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
                       {proposal.designRationale}

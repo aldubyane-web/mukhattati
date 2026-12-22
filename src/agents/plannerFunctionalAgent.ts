@@ -1,6 +1,7 @@
 import { FloorPlan, RoomZone } from '../types';
 import { AgentPlanVariant, CONCEPT_DISCLAIMER_AR, DesignBrief, TextAgentProvider } from '../types/agents';
 import { callTextAgentStructured } from './textProviderRouter';
+import { deriveEnvelopeAndHeights, enforcePlanExactGeometry } from './geometryPrecision';
 
 const PLANNER_A_SYSTEM_PROMPT = `أنت «وكيل المخطط أ — التخطيط الوظيفي» (Functional Zoning Architect Agent).
 مهمتك: توليد مخطط معماري ثنائي الأبعاد كبيانات منظمة يعتمد أولاً على جودة التخطيط الوظيفي والخصوصية والانسيابية الحركية وتوزيع الضوء الطبيعي والتهوية، مع الالتزام الصارم بحدود الموجز (الارتدادات، نسبة التغطية، عدد الأدوار، المواقف).
@@ -185,7 +186,7 @@ export function buildLocalFunctionalPlan(brief: DesignBrief): AgentPlanVariant {
     });
   }
 
-  return {
+  return enforcePlanExactGeometry({
     id: 'plan_a_functional',
     agentName: 'وكيل المخطط أ (التخطيط الوظيفي)',
     badge: 'أ — وظيفي وخصوصية',
@@ -212,21 +213,26 @@ export function buildLocalFunctionalPlan(brief: DesignBrief): AgentPlanVariant {
     disclaimer: CONCEPT_DISCLAIMER_AR,
     source: 'local_engine',
     generatedAt: new Date().toISOString(),
-  };
+  }, brief);
 }
 
 export async function runPlannerFunctionalAgent(
   brief: DesignBrief,
   provider: TextAgentProvider = 'gemini'
 ): Promise<AgentPlanVariant> {
+  const env = deriveEnvelopeAndHeights(brief);
   const userPrompt = `صمّم «المخطط أ — التخطيط الوظيفي والخصوصية» بناءً على الموجز المعتمد التالي:
 ${JSON.stringify(brief, null, 2)}
 
-الالتزامات:
-- groundFootprintM2 لا يتجاوز ${brief.maxGroundFootprintM2} م².
-- coveragePct لا يتجاوز ${brief.maxCoveragePct}%.
+الأرقام الهندسية الملزمة (TO SCALE بالمتر):
+- أبعاد الأرض: شمال ${brief.dimensions.northM}م، جنوب ${brief.dimensions.southM}م، شرق ${brief.dimensions.eastM}م، غرب ${brief.dimensions.westM}م.
+- الارتدادات (متر): شمال ${brief.setbacksM.north}م، جنوب ${brief.setbacksM.south}م، شرق ${brief.setbacksM.east}م، غرب ${brief.setbacksM.west}م.
+- صافي عرض البناء المتاح: ${env.envelopeWidthM}م × عمق ${env.envelopeDepthM}م.
+- ارتفاعات الأدوار: الأرضي ${env.floorHeightsM.ground}م${env.floorHeightsM.first ? `، الأول ${env.floorHeightsM.first}م` : ''}${env.floorHeightsM.roof ? `، الملحق ${env.floorHeightsM.roof}م` : ''} (الإجمالي مع الدروة: ${env.totalHeightM}م ≤ ${brief.maxHeightM}م).
+- groundFootprintM2 لا يتجاوز ${brief.maxGroundFootprintM2} م² (نسبة التغطية ≤ ${brief.maxCoveragePct}%).
 - عدد الأدوار: ${brief.targetFloors} أدوار (${brief.targetFloors >= 3 ? 'ground + first + roof ≤ 50%' : brief.targetFloors === 2 ? 'ground + first' : 'ground فقط'}).
-- أعطِ كل غرفة إحداثيات نسبية نظيفة (x, y, width, height) داخل 4..96 دون تداخل عشوائي.
+- المواقف المطلوبة: ${brief.parkingRequired}.
+- أعطِ كل غرفة إحداثيات نسبية نظيفة (x, y, width, height) داخل 4..96 دون تداخل عشوائي بحيث يسهل تحويلها لمضلعات غرف بالمتر وفتحات أبواب ونوافذ وكراج.
 - اذكر مبرراً قصيراً، 3 إيجابيات، و2 مفاضلات.`;
 
   const ai = await callTextAgentStructured<any>(provider, {
@@ -259,7 +265,7 @@ ${JSON.stringify(brief, null, 2)}
     Math.max(groundFootprint, Math.round(Number(ai.builtUpAreaTotal) || fallback.builtUpAreaTotal))
   );
 
-  return {
+  return enforcePlanExactGeometry({
     id: 'plan_a_functional',
     agentName: 'وكيل المخطط أ (التخطيط الوظيفي)',
     badge: 'أ — وظيفي وخصوصية',
@@ -271,7 +277,7 @@ ${JSON.stringify(brief, null, 2)}
     coveragePct: Number(((groundFootprint / Math.max(1, brief.plotAreaM2)) * 100).toFixed(1)),
     efficiencyScore: Math.max(60, Math.min(99, Math.round(Number(ai.efficiencyScore) || 92))),
     circulationRatioPct: Math.max(6, Math.min(25, Math.round(Number(ai.circulationRatioPct) || 11))),
-    maxHeightEstimateM: Number((brief.targetFloors * 3.6 + 0.6).toFixed(1)),
+    maxHeightEstimateM: env.totalHeightM,
     providedParkingSpaces: Math.max(brief.parkingRequired, Number(ai.providedParkingSpaces) || brief.parkingRequired),
     floors: safeFloors.length > 0 ? safeFloors : fallback.floors,
     pros: Array.isArray(ai.pros) && ai.pros.length > 0 ? ai.pros.slice(0, 4) : fallback.pros,
@@ -279,5 +285,5 @@ ${JSON.stringify(brief, null, 2)}
     disclaimer: CONCEPT_DISCLAIMER_AR,
     source: provider,
     generatedAt: new Date().toISOString(),
-  };
+  }, brief);
 }

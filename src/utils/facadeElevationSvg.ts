@@ -1,10 +1,29 @@
 import { BlueprintOption, FacadeOption, FacadeStyleType, LandDocumentData } from '../types';
 
+export interface ExactFacadeOpeningInput {
+  id: string;
+  type: 'main_door' | 'door' | 'window' | 'garage' | 'shopfront';
+  label: string;
+  roomName: string;
+  offsetM: number;
+  widthM: number;
+  heightM: number;
+  sillHeightM: number;
+}
+
+export interface ExactFacadeSpecInput {
+  buildingWidthM: number;
+  parapetHeightM: number;
+  floorHeights: { floorId: string; label: string; heightM: number; isAnnex?: boolean }[];
+  groundOpenings: ExactFacadeOpeningInput[];
+}
+
 export interface FacadeElevationOptions {
   styleId: FacadeStyleType;
   landData: LandDocumentData;
   blueprint: BlueprintOption;
   palette?: FacadeOption['colorPalette'];
+  exactFacadeSpec?: ExactFacadeSpecInput;
   width?: number;
   height?: number;
 }
@@ -212,10 +231,40 @@ export function generateArchitecturalElevationSVG({
   landData,
   blueprint,
   palette,
+  exactFacadeSpec,
   width = 1280,
   height = 720,
 }: FacadeElevationOptions): string {
-  const m = deriveElevationMetrics(landData, blueprint);
+  const baseMetrics = deriveElevationMetrics(landData, blueprint);
+  const m = exactFacadeSpec
+    ? {
+        ...baseMetrics,
+        buildingWidthM: exactFacadeSpec.buildingWidthM || baseMetrics.buildingWidthM,
+        floors:
+          exactFacadeSpec.floorHeights && exactFacadeSpec.floorHeights.length > 0
+            ? exactFacadeSpec.floorHeights.map((fh) => ({
+                label: fh.label,
+                heightM: fh.heightM,
+                isAnnex: fh.isAnnex,
+                isShowroom: baseMetrics.isCommercial && fh.floorId === 'ground',
+              }))
+            : baseMetrics.floors,
+        parapetH: exactFacadeSpec.parapetHeightM || baseMetrics.parapetH,
+        occupiedHeightM:
+          exactFacadeSpec.floorHeights && exactFacadeSpec.floorHeights.length > 0
+            ? exactFacadeSpec.floorHeights.reduce((s, fh) => s + fh.heightM, 0)
+            : baseMetrics.occupiedHeightM,
+        totalHeightM:
+          exactFacadeSpec.floorHeights && exactFacadeSpec.floorHeights.length > 0
+            ? Number(
+                (
+                  exactFacadeSpec.floorHeights.reduce((s, fh) => s + fh.heightM, 0) +
+                  (exactFacadeSpec.parapetHeightM || baseMetrics.parapetH)
+                ).toFixed(2)
+              )
+            : baseMetrics.totalHeightM,
+      }
+    : baseMetrics;
   const rawCity = (landData?.city || '').trim();
   const city = rawCity === 'غير مذكور في المستند' || rawCity === 'غير واضح' ? '' : rawCity;
   const rawNeighborhood = (landData?.neighborhood || '').trim();
@@ -339,6 +388,53 @@ export function generateArchitecturalElevationSVG({
     return out;
   };
 
+  // Exact meter-based ground-floor opening renderer derived from the selected plan
+  const renderExactGroundOpenings = (fb: FloorBand, frameColor: string, accentColor: string) => {
+    const ops = exactFacadeSpec?.groundOpenings || [];
+    if (ops.length === 0) return '';
+    const pxPerMeterH = fb.w / Math.max(1, m.buildingWidthM);
+    const pxPerMeterVLocal = (fb.yBottom - fb.yTop) / Math.max(1, fb.heightM);
+    let out = '';
+    for (const op of ops) {
+      const ox = fb.x + op.offsetM * pxPerMeterH;
+      const ow = Math.max(12, op.widthM * pxPerMeterH);
+      const oh = Math.max(16, op.heightM * pxPerMeterVLocal);
+      const oy = fb.yBottom - op.sillHeightM * pxPerMeterVLocal - oh;
+
+      if (op.type === 'main_door') {
+        out += `
+          <rect x="${ox - 3}" y="${oy - 3}" width="${ow + 6}" height="${oh + 3}" fill="${pPrimary}" stroke="${accentColor}" stroke-width="1.6"/>
+          <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="#5C3618" stroke="${frameColor}" stroke-width="2"/>
+          <line x1="${ox + ow / 2}" y1="${oy}" x2="${ox + ow / 2}" y2="${fb.yBottom}" stroke="${accentColor}" stroke-width="1.4"/>
+          <line x1="${ox + ow * 0.72}" y1="${oy + oh * 0.45}" x2="${ox + ow * 0.72}" y2="${oy + oh * 0.65}" stroke="#FBBF24" stroke-width="2.4"/>
+          <text x="${ox + ow / 2}" y="${oy - 7}" text-anchor="middle" fill="#6EE7B7" font-family="Cairo, sans-serif" font-size="9" font-weight="700">مدخل ${op.widthM.toFixed(1)}م</text>
+        `;
+      } else if (op.type === 'garage') {
+        out += `
+          <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="#1E293B" stroke="${frameColor}" stroke-width="2.4"/>
+          ${Array.from({ length: 4 }, (_, k) => `<line x1="${ox + 2}" y1="${oy + 8 + k * Math.max(7, Math.floor((oh - 12) / 4))}" x2="${ox + ow - 2}" y2="${oy + 8 + k * Math.max(7, Math.floor((oh - 12) / 4))}" stroke="#475569" stroke-width="1.4"/>`).join('')}
+          <text x="${ox + ow / 2}" y="${oy - 7}" text-anchor="middle" fill="#FCD34D" font-family="Cairo, sans-serif" font-size="9" font-weight="700">كراج ${op.widthM.toFixed(1)}م</text>
+        `;
+      } else if (op.type === 'shopfront') {
+        out += `
+          <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="url(#glassGrad)" stroke="${frameColor}" stroke-width="2.2"/>
+          <rect x="${ox + 3}" y="${oy - 14}" width="${Math.max(12, ow - 6)}" height="12" rx="2" fill="#0F172A" stroke="${accentColor}" stroke-width="1"/>
+          <line x1="${ox + ow / 2}" y1="${oy}" x2="${ox + ow / 2}" y2="${fb.yBottom}" stroke="${frameColor}" stroke-width="1.6"/>
+          <text x="${ox + ow / 2}" y="${oy - 5}" text-anchor="middle" fill="#FDE68A" font-family="Cairo, sans-serif" font-size="8" font-weight="700">محل ${op.widthM.toFixed(1)}م</text>
+        `;
+      } else {
+        out += `
+          <rect x="${ox - 2}" y="${oy - 2}" width="${ow + 4}" height="${oh + 4}" fill="${styleId === 'neoclassic_luxury' ? pSecondary : frameColor}"/>
+          <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="url(#glassGrad)" stroke="${styleId === 'neoclassic_luxury' ? '#FAF5EC' : frameColor}" stroke-width="1.8"/>
+          <line x1="${ox + ow / 2}" y1="${oy}" x2="${ox + ow / 2}" y2="${oy + oh}" stroke="${frameColor}" stroke-width="1.2"/>
+          <text x="${ox + ow / 2}" y="${oy - 6}" text-anchor="middle" fill="#BAE6FD" font-family="Cairo, sans-serif" font-size="8.5" font-weight="700">نافذة ${op.widthM.toFixed(1)}م</text>
+        `;
+      }
+    }
+    return out;
+  };
+
+  const hasExactGroundOps = Boolean(exactFacadeSpec && exactFacadeSpec.groundOpenings.length > 0);
   let elevationMarkup = '';
 
   if (styleId === 'modern_luxury') {
@@ -353,7 +449,9 @@ export function generateArchitecturalElevationSVG({
         <rect x="${fb.x + cantL}" y="${fb.yTop}" width="${fb.w + Math.abs(cantL) + cantR}" height="${h}" fill="${baseFill}" stroke="#1E293B" stroke-width="1.8"/>
       `;
 
-      if (fb.isShowroom) {
+      if (idx === 0 && hasExactGroundOps) {
+        elevationMarkup += renderExactGroundOpenings(fb, '#0F172A', '#F59E0B');
+      } else if (fb.isShowroom) {
         elevationMarkup += renderCommercialGroundBays(fb, '#0F172A', '#F59E0B');
       } else if (idx === 0) {
         const glassW = Math.round(fb.w * 0.36);
@@ -404,7 +502,9 @@ export function generateArchitecturalElevationSVG({
         <rect x="${fb.x - 8}" y="${fb.yTop}" width="${fb.w + 16}" height="7" fill="${pSecondary}"/>
       `;
 
-      if (fb.isShowroom) {
+      if (idx === 0 && hasExactGroundOps) {
+        elevationMarkup += renderExactGroundOpenings(fb, pSecondary, pAccent);
+      } else if (fb.isShowroom) {
         elevationMarkup += renderCommercialGroundBays(fb, pSecondary, pAccent);
       } else {
         const wingWinOffsets = [0.09, 0.22, 0.72, 0.85];
@@ -466,7 +566,9 @@ export function generateArchitecturalElevationSVG({
         <rect x="${fb.x}" y="${fb.yTop}" width="${fb.w}" height="${h}" fill="${pPrimary}" stroke="${pSecondary}" stroke-width="2"/>
       `;
 
-      if (fb.isShowroom) {
+      if (idx === 0 && hasExactGroundOps) {
+        elevationMarkup += renderExactGroundOpenings(fb, pSecondary, pAccent);
+      } else if (fb.isShowroom) {
         elevationMarkup += renderCommercialGroundBays(fb, pSecondary, pAccent);
       } else {
         [fb.x + fb.w * 0.12, fb.x + fb.w * 0.18, fb.x + fb.w * 0.82, fb.x + fb.w * 0.88].forEach((tx) => {

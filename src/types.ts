@@ -105,6 +105,30 @@ export interface KitchenErgonomicsDetails {
   ventilationDuctDim: string; // e.g. "30x30 cm dedicated exhaust"
 }
 
+export type RoomWallSide = 'north' | 'south' | 'east' | 'west';
+export type RoomOpeningType = 'main_door' | 'door' | 'window' | 'garage' | 'shopfront';
+
+export interface RoomOpening {
+  id: string;
+  roomId?: string;
+  roomName?: string;
+  type: RoomOpeningType;
+  wall: RoomWallSide; // 'north' = front street facade
+  offsetM: number; // distance in meters from start of that wall (left->right for N/S, top->bottom for E/W)
+  widthM: number;
+  heightM: number;
+  sillHeightM?: number;
+}
+
+export interface RoomGeometryM {
+  xM: number; // meters from NW (top-left) corner of buildable envelope
+  yM: number;
+  widthM: number;
+  heightM: number;
+  polygonM?: { x: number; y: number }[];
+  openings: RoomOpening[];
+}
+
 export interface RoomZone {
   id: string;
   name: string;
@@ -117,6 +141,7 @@ export interface RoomZone {
   height: number; // normalized relative height (0 to 100)
   color: string;
   floor: 'ground' | 'first' | 'roof' | 'basement';
+  geometryM?: RoomGeometryM;
   features?: string[];
   staircaseDetails?: StaircaseEngineeringDetails;
   kitchenDetails?: KitchenErgonomicsDetails;
@@ -126,6 +151,9 @@ export interface FloorPlan {
   floorId: 'ground' | 'first' | 'roof' | 'basement';
   floorNameArabic: string;
   builtUpArea: number; // in m²
+  envelopeWidthM?: number; // real buildable width in meters (E-W)
+  envelopeDepthM?: number; // real buildable depth in meters (N-S)
+  floorHeightM?: number; // floor-to-floor height in meters
   rooms: RoomZone[];
   description: string;
 }

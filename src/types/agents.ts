@@ -1,4 +1,4 @@
-import { FloorPlan, FacadeStyleType, LandDocumentData, ZoningType } from '../types';
+import { FloorPlan, FacadeStyleType, LandDocumentData, RoomOpeningType, ZoningType } from '../types';
 
 export const CONCEPT_DISCLAIMER_AR =
   'مسودة مفاهيم أولية — لا تغني عن مراجعة واعتماد مهندس مرخّص';
@@ -103,6 +103,13 @@ export interface AgentPlanVariant {
   circulationRatioPct: number;
   maxHeightEstimateM: number;
   providedParkingSpaces: number;
+  envelopeWidthM?: number;
+  envelopeDepthM?: number;
+  floorHeightsM?: {
+    ground: number;
+    first?: number;
+    roof?: number;
+  };
   floors: FloorPlan[];
   pros: string[];
   tradeoffs: string[];
@@ -116,6 +123,37 @@ export interface MaterialPaletteItem {
   role: string;
   hex: string;
   sbcNote?: string;
+}
+
+export interface FacadeOpeningSpec {
+  id: string;
+  type: RoomOpeningType;
+  label: string;
+  roomName: string;
+  offsetM: number; // meters from west/left edge of building facade
+  widthM: number;
+  heightM: number;
+  sillHeightM: number;
+}
+
+export interface FacadeTechnicalSpec {
+  frontageM: number;
+  buildingWidthM: number;
+  depthM: number;
+  floorCount: number;
+  floorHeights: {
+    floorId: 'ground' | 'first' | 'roof' | 'basement';
+    label: string;
+    heightM: number;
+    isAnnex?: boolean;
+  }[];
+  parapetHeightM: number;
+  totalHeightM: number;
+  styleName: string;
+  materialsSummary: string[];
+  groundOpenings: FacadeOpeningSpec[];
+  upperWindowCount: number;
+  imagePrompt: string;
 }
 
 export interface AgentFacadeProposal {
@@ -144,6 +182,7 @@ export interface AgentFacadeProposal {
   technicalNotes: string;
   elevationSvgUrl: string;
   perspective3DSvgUrl: string;
+  facadeSpec?: FacadeTechnicalSpec;
   disclaimer: string;
   source: AgentSource;
   generatedAt: string;
@@ -230,7 +269,14 @@ export type WarningSeverity = 'high' | 'medium' | 'low';
 export interface ReviewWarning {
   id: string;
   severity: WarningSeverity;
-  scope: 'plan_facade' | 'plan_boq' | 'facade_boq' | 'brief_alignment' | 'sbc_note';
+  scope:
+    | 'plan_facade'
+    | 'plan_boq'
+    | 'facade_boq'
+    | 'brief_alignment'
+    | 'sbc_note'
+    | 'plan_openings'
+    | 'plan_coverage';
   title: string;
   detail: string;
   recommendation: string;

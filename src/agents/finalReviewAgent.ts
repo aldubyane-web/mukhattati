@@ -11,6 +11,7 @@ import {
   TextAgentProvider,
 } from '../types/agents';
 import { callTextAgentStructured } from './textProviderRouter';
+import { auditPlanAndFacadeConsistency } from './geometryPrecision';
 
 const SYSTEM_PROMPT = `أنت «وكيل المراجعة النهائية واتساق المخرجات» (Final Consistency Review Agent).
 مهمتك: مقارنة المخطط المختار والواجهة المختارة وجدول الكميات (وملاحظات SBC الأولية) للكشف عن أي تناقضات أو فجوات أو مخاطر قبل التصدير.
@@ -19,6 +20,8 @@ const SYSTEM_PROMPT = `أنت «وكيل المراجعة النهائية وا�
 - تباين بين المساحة المبنية في المخطط وتلك المحسوبة في جدول الكميات.
 - عدم اختيار واجهة معمارية أو وجود ملاحظات امتثال أولية عالية الأولوية.
 - تعارض بين ارتفاع المبنى أو نسبة التغطية ومحتوى الموجز.
+- عدم تطابق عدد فتحات الواجهة أو مواضعها بالمتر مقابل فتحات الدور الأرضي في المخطط.
+- عدم تطابق مجموع مساحات الغرف والأدوار مع إجمالي المساحة المبنية أو تجاوز نسبة البناء المسموحة.
 لا تدّعِ اعتماداً رسمياً، وأعد قائمة تحذيرات واضحة ومرتبة حسب الشدة.`;
 
 const REVIEW_SCHEMA: Record<string, unknown> = {
@@ -37,7 +40,15 @@ const REVIEW_SCHEMA: Record<string, unknown> = {
           severity: { type: 'string', enum: ['high', 'medium', 'low'] },
           scope: {
             type: 'string',
-            enum: ['plan_facade', 'plan_boq', 'facade_boq', 'brief_alignment', 'sbc_note'],
+            enum: [
+              'plan_facade',
+              'plan_boq',
+              'facade_boq',
+              'brief_alignment',
+              'sbc_note',
+              'plan_openings',
+              'plan_coverage',
+            ],
           },
           title: { type: 'string' },
           detail: { type: 'string' },
@@ -63,8 +74,10 @@ export function buildLocalFinalReview(
   boq: MultiTierBOQReport | null,
   sbc: PreliminarySBCReport | null
 ): FinalReviewReport {
-  const warnings: ReviewWarning[] = [];
+  const precisionAudit = auditPlanAndFacadeConsistency(brief, plan, facade);
+  const warnings: ReviewWarning[] = [...precisionAudit.warnings];
   const checks: string[] = [
+    ...precisionAudit.checks,
     'مطابقة مسطح البناء الإجمالي بين المخطط المختار وجدول الكميات (BOQ).',
     'مقارنة فئة الميزانية المستهدفة في الموجز مع فئة تشطيب الواجهة المختارة.',
     'التحقق من شمول معامل كلفة الواجهة داخل تسعير جدول الكميات.',
@@ -217,6 +230,9 @@ ${boq ? JSON.stringify({ builtUpAreaM2: boq.builtUpAreaM2, facadeMultiplierAppli
 5. تحذيرات SBC الأولية:
 ${sbc ? JSON.stringify(sbc.findings.map((f) => ({ num: f.number, category: f.category, status: f.status }))) : 'غير متوفر'}
 
+6. نتائج الفحص الهندسي الآلي (فتحات الواجهة مقابل المخطط، ومجموع المساحات مقابل نسبة البناء المسموحة):
+${JSON.stringify(baseline.warnings.filter((w) => w.scope === 'plan_openings' || w.scope === 'plan_coverage' || w.scope === 'plan_facade'))}
+
 أعد قائمة التحذيرات والتناقضات وتوصيات المعالجة قبل التصدير.`;
 
   const ai = await callTextAgentStructured<{
@@ -233,20 +249,30 @@ ${sbc ? JSON.stringify(sbc.findings.map((f) => ({ num: f.number, category: f.cat
     timeoutMs: 30000,
   });
 
+  // Always preserve deterministic precision/openings/coverage warnings alongside AI warnings
+  const deterministicCritical = baseline.warnings.filter(
+    (w) => w.scope === 'plan_openings' || w.scope === 'plan_coverage' || w.scope === 'plan_facade'
+  );
+  const aiWarnings = Array.isArray(ai.warnings) ? ai.warnings : [];
+  const existingIds = new Set(aiWarnings.map((w) => w.id));
+  const mergedWarnings =
+    aiWarnings.length > 0
+      ? [...deterministicCritical.filter((w) => !existingIds.has(w.id)), ...aiWarnings]
+      : baseline.warnings;
+
   return {
     agentName: 'وكيل المراجعة النهائية والاتساق',
     consistencyScore: Math.max(30, Math.min(99, Math.round(Number(ai.consistencyScore) || baseline.consistencyScore))),
     readyForConceptExport:
-      baseline.warnings.some((w) => w.severity === 'high')
+      mergedWarnings.some((w) => w.severity === 'high')
         ? false
         : Boolean(ai.readyForConceptExport ?? baseline.readyForConceptExport),
     executiveSummary: String(ai.executiveSummary || baseline.executiveSummary),
     checksPerformed:
       Array.isArray(ai.checksPerformed) && ai.checksPerformed.length > 0
-        ? ai.checksPerformed
+        ? Array.from(new Set([...baseline.checksPerformed.slice(0, 4), ...ai.checksPerformed]))
         : baseline.checksPerformed,
-    warnings:
-      Array.isArray(ai.warnings) && ai.warnings.length > 0 ? ai.warnings : baseline.warnings,
+    warnings: mergedWarnings,
     disclaimer: CONCEPT_DISCLAIMER_AR,
     source: provider,
     generatedAt: new Date().toISOString(),
