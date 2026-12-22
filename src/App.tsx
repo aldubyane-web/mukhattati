@@ -20,6 +20,9 @@ import { SAMPLE_PRESETS, calculateSBCParameters, generateDistinctBlueprints, gen
 import { printSBCReportDocument } from './utils/sbcReportExportUtils';
 import { downloadFullAutoCAD_DXF } from './utils/autocadDxfExporter';
 import { generateFallbackFacades, applyFacadeToBlueprint, ensureFacadeElevationUrl } from './utils/facadeEngine';
+import { runDocumentExtractionAgent } from './agents/documentExtractionAgent';
+import { runGalleryFacadesAgent } from './agents/galleryFacadesAgent';
+import { extractApiErrorDetails } from './utils/apiErrorFormat';
 import { ShieldCheck, Sparkles, Building2, Layers, CheckCircle2 } from 'lucide-react';
 
 export function App() {
@@ -77,18 +80,11 @@ export function App() {
           ? blueprint.floors.map((fl: any) => ({ floorId: fl.floorId }))
           : [{ floorId: 'ground' }, { floorId: 'first' }],
       };
-      const res = await fetch('/api/generate-facades', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ landData, blueprint: compactBlueprint }),
-      });
-      if (res.ok && reqId === facadeSeqRef.current) {
-        const data = await res.json();
-        if (Array.isArray(data?.facades) && data.facades.length > 0) {
-          const normalized = data.facades.map(attachDynamicElevation);
-          setFacadeOptions(normalized);
-          setFacadeSource(data.source === 'gemini' ? 'gemini' : 'fallback');
-        }
+      const data = await runGalleryFacadesAgent(landData, compactBlueprint);
+      if (reqId === facadeSeqRef.current && Array.isArray(data?.facades) && data.facades.length > 0) {
+        const normalized = data.facades.map(attachDynamicElevation);
+        setFacadeOptions(normalized);
+        setFacadeSource(data.source === 'gemini' ? 'gemini' : 'fallback');
       }
     } catch {
       // Keep seamless fallback facades so user experience never blocks
@@ -132,65 +128,30 @@ export function App() {
     }
 
     try {
-      const res = await fetch('/api/analyze-documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-
-      const data: any = await res.json().catch(() => ({}));
-
-      if (res.ok) {
-        if (data?.needsReview && data?.extractedData) {
-          const extractedLand = data.extractedData as LandDocumentData;
-          setPendingReview({
-            data: extractedLand,
-            missingFields: data.missingFields || [],
-            message: data.clarificationMessage,
-          });
-          setAnalysisResult(null);
-          setTimeout(() => {
-            document.getElementById('document-review-stage')?.scrollIntoView({ behavior: 'smooth' });
-          }, 80);
-          return;
-        }
-
-        if (data?.needsClarification) {
-          setClarificationRequest({
-            missingFields: data.missingFields || [],
-            message:
-              data.clarificationMessage ||
-              'بعض أبعاد الأرض في الملف المرفق غير واضحة أو ناقصة. يرجى إدخال البعد الناقص يدوياً.',
-          });
-          setEditorDraftLandData(buildPartialLandShell(data.partialLandData));
-          setIsManualEditorOpen(true);
-          return;
-        }
-
-        const typedResult = data as DocumentAnalysisResult;
-        setPendingReview(null);
-        setAnalysisResult(typedResult);
-        setEditorDraftLandData(null);
-        setSelectedOptionId('optimal');
-        setSelectedFacadeId(null);
-        fetchLuxuryFacades(typedResult.landData, typedResult.blueprints.optimal);
-      } else if (hasUploadedFiles) {
-        const generalMsg =
-          data?.error ||
-          'تعذر قراءة المستند المرفق عبر Gemini API. يرجى التحقق من وضوح الملف أو استخدام الإدخال اليدوي.';
-        const rawStatus = data?.apiStatus ?? res.status;
-        const rawApiMsg = data?.apiMessage ? String(data.apiMessage).trim() : '';
-        const detailLine = rawApiMsg
-          ? `\nتفاصيل الخطأ من الـAPI [HTTP/Code: ${rawStatus}]: ${rawApiMsg}`
-          : `\nرمز الحالة: [HTTP ${res.status}]`;
-        setAnalysisError(`${generalMsg}${detailLine}`);
-      } else {
-        fallbackClientEngine(payload);
+      if (hasUploadedFiles && payload.files) {
+        const extraction = await runDocumentExtractionAgent(payload.files);
+        setPendingReview({
+          data: extraction.extractedData,
+          missingFields: extraction.missingFields,
+          message: extraction.clarificationMessage,
+        });
+        setAnalysisResult(null);
+        setTimeout(() => {
+          document.getElementById('document-review-stage')?.scrollIntoView({ behavior: 'smooth' });
+        }, 80);
+        return;
       }
+
+      // Presets, confirmed review data, and manual edits execute locally with zero /api calls
+      fallbackClientEngine(payload);
     } catch (err: any) {
       if (hasUploadedFiles) {
+        const apiErr = extractApiErrorDetails(err);
+        const detailLine = apiErr.status !== null
+          ? `\nتفاصيل الخطأ من الـAPI [HTTP/Code: ${apiErr.status}]: ${apiErr.message}`
+          : `\nتفاصيل الخطأ: ${apiErr.message}`;
         setAnalysisError(
-          `حدث خطأ في الاتصال بالخادم أثناء تحليل الملف. يمكنك استخدام الإدخال اليدوي للأبعاد.\nتفاصيل الخطأ: ${err?.message || String(err)}`
+          `فشل قراءة المستند مباشرة عبر نموذج الرؤية. يرجى التحقق من المفتاح أو وضوح الملف أو استخدام الإدخال اليدوي.${detailLine}`
         );
       } else {
         console.warn('Using client-side SBC calculation engine:', err);

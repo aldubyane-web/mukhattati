@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { LandDocumentData, BlueprintOption } from '../types';
 import { Sparkles, Send, Bot, User, ShieldCheck, CheckCircle2, CornerDownLeft, Lightbulb } from 'lucide-react';
+import { runConsultantAgent } from '../agents/consultantAgent';
+import { extractApiErrorDetails } from '../utils/apiErrorFormat';
 
 interface AIArchitectConsultantProps {
   landData: LandDocumentData;
@@ -45,37 +47,24 @@ export const AIArchitectConsultant: React.FC<AIArchitectConsultantProps> = ({
     setIsConsulting(true);
 
     try {
-      const res = await fetch('/api/refine-blueprint', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          landData,
-          currentBlueprint: activeBlueprint,
-          userPrompt: prompt,
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || 'تعذر الحصول على رد من المستشار المعماري الذكي.');
-      }
+      const advice = await runConsultantAgent(landData, activeBlueprint, prompt);
 
       const assistantMsg = {
         role: 'assistant' as const,
         text:
-          data.consultantAdvice ||
-          data.message ||
+          advice ||
           'تمت دراسة التعديل وتأكيد مطابقته لاشتراطات كود البناء السعودي SBC دون الإخلال بالارتدادات النظامية.',
         time: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err: any) {
       console.error(err);
+      const apiErr = extractApiErrorDetails(err);
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          text: `⚠️ ${err?.message || 'تعذر الاتصال بخدمة المستشار الذكي حالياً.'}`,
+          text: `⚠️ تعذر الاتصال بالمستشار الذكي: ${apiErr.rawLine}`,
           time: new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
