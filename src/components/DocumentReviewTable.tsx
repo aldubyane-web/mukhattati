@@ -15,7 +15,10 @@ import {
   Ruler,
   FileText,
   X,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
+import { runDocumentConsistencyChecks } from '../utils/documentConsistencyChecks';
 
 interface DocumentReviewTableProps {
   extractedData: LandDocumentData;
@@ -28,15 +31,23 @@ interface DocumentReviewTableProps {
 
 const MISSING_TOKEN = 'غير مذكور في المستند';
 const UNCLEAR_TOKEN = 'غير واضح';
+const UNREADABLE_TOKEN = 'غير مقروء بوضوح';
 
 function isMissingOrUnclear(val: string | number | undefined | null): boolean {
   if (val === null || val === undefined || val === '' || val === 0) return true;
   if (typeof val === 'string') {
     const t = val.trim();
-    return t === '' || t === MISSING_TOKEN || t === UNCLEAR_TOKEN;
+    return t === '' || t === MISSING_TOKEN || t === UNCLEAR_TOKEN || t === UNREADABLE_TOKEN;
   }
   return false;
 }
+
+const UnclearTag: React.FC<{ show: boolean }> = ({ show }) =>
+  show ? (
+    <span className="mr-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/20 border border-[#F59E0B]/40 text-[#FDE68A] text-[9px] font-bold whitespace-nowrap">
+      غير مقروء بوضوح
+    </span>
+  ) : null;
 
 const FLOOR_TYPE_OPTIONS: { value: ExtractedFloorType; label: string }[] = [
   { value: 'basement', label: 'قبو / بدروم' },
@@ -59,6 +70,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
   const [draft, setDraft] = useState<LandDocumentData>(() => ({
     ...extractedData,
     extractedComponents: extractedData.extractedComponents ? [...extractedData.extractedComponents] : [],
+    specialConditions: extractedData.specialConditions ? [...extractedData.specialConditions] : [],
     notes: extractedData.notes ? [...extractedData.notes] : [],
   }));
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
@@ -67,6 +79,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
     setDraft({
       ...extractedData,
       extractedComponents: extractedData.extractedComponents ? [...extractedData.extractedComponents] : [],
+      specialConditions: extractedData.specialConditions ? [...extractedData.specialConditions] : [],
       notes: extractedData.notes ? [...extractedData.notes] : [],
     });
     setValidationErrors([]);
@@ -167,6 +180,28 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
     setDraft((prev) => ({
       ...prev,
       notes: (prev.notes || []).filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleSpecialConditionChange = (index: number, value: string) => {
+    setDraft((prev) => {
+      const list = [...(prev.specialConditions || [])];
+      list[index] = value;
+      return { ...prev, specialConditions: list };
+    });
+  };
+
+  const handleAddSpecialCondition = () => {
+    setDraft((prev) => ({
+      ...prev,
+      specialConditions: [...(prev.specialConditions || []), ''],
+    }));
+  };
+
+  const handleRemoveSpecialCondition = (index: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      specialConditions: (prev.specialConditions || []).filter((_, i) => i !== index),
     }));
   };
 
@@ -304,10 +339,17 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
       ...draft,
       totalArea: roundExact(Number(draft.totalArea), 3),
       totalBuiltUpAreaM2: printedTotalBUA,
+      upperFloorCoveragePercentage:
+        draft.upperFloorCoveragePercentage !== null &&
+        draft.upperFloorCoveragePercentage !== undefined &&
+        Number(draft.upperFloorCoveragePercentage) > 0
+          ? roundExact(Number(draft.upperFloorCoveragePercentage), 2)
+          : null,
       boundaries: confirmedBoundaries,
       maxFloors: derivedMaxFloors,
       literalSetbacksMentioned: hasAnyLiteralSetback,
       isUserConfirmed: true,
+      specialConditions: (draft.specialConditions || []).map((s) => s.trim()).filter(Boolean),
       notes: (draft.notes || []).map((s) => s.trim()).filter(Boolean),
       netFloorAreas:
         componentsSum > 0 || printedTotalBUA
@@ -339,6 +381,8 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
     onConfirm(confirmedPayload);
   };
 
+  const consistency = runDocumentConsistencyChecks(draft);
+
   const inputStyle = (isFlagged: boolean) =>
     `w-full rounded-lg p-2 text-xs border focus:outline-none transition ${
       isFlagged
@@ -363,7 +407,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
             </h2>
             <p className="text-xs text-[#B0B8D4] mt-0.5 leading-relaxed">
               {clarificationMessage ||
-                'تمت قراءة المستند حرفياً دون تخمين أو تعبئة افتراضية. راجع جميع القيم والمكونات أدناه، وعدّل أي حقل يحمل وسم (غير مذكور في المستند) أو (غير واضح) ثم اعتمد التوليد.'}
+                'تمت قراءة المستند حرفياً دون تخمين أو تعبئة افتراضية. كل حقل غير واضح موسوم بـ (غير مقروء بوضوح) ليُترك لك إدخاله. راجع التحذيرات أدناه ثم اضغط «تأكيد البيانات» لتصبح المصدر الوحيد للحقيقة لجميع الوكلاء.'}
             </p>
           </div>
         </div>
@@ -491,7 +535,10 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">الحي</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              الحي
+              <UnclearTag show={isMissingOrUnclear(draft.neighborhood)} />
+            </label>
             <input
               type="text"
               value={draft.neighborhood || ''}
@@ -501,7 +548,10 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">رقم القطعة</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              رقم القطعة
+              <UnclearTag show={isMissingOrUnclear(draft.plotNumber)} />
+            </label>
             <input
               type="text"
               value={draft.plotNumber || ''}
@@ -521,12 +571,15 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">مساحة الأرض الإجمالية (م²) *</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              مساحة الأرض الإجمالية (م²) *
+              <UnclearTag show={!draft.totalArea || draft.totalArea <= 0} />
+            </label>
             <input
               type="number"
               step="any"
               value={draft.totalArea || ''}
-              placeholder="أدخل الرقم حرفياً (مثال: 512.75)"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) => updateField('totalArea', e.target.value === '' ? 0 : Number(e.target.value))}
               className={inputStyle(!draft.totalArea || draft.totalArea <= 0)}
             />
@@ -538,7 +591,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
               type="number"
               step="any"
               value={draft.totalBuiltUpAreaM2 ?? ''}
-              placeholder="غير مذكور في المستند"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) =>
                 updateField('totalBuiltUpAreaM2', e.target.value === '' ? null : Number(e.target.value))
               }
@@ -549,36 +602,75 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">عدد الأدوار في المستند</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              عدد الأدوار المسموح
+              <UnclearTag show={!draft.maxFloors || draft.maxFloors <= 0} />
+            </label>
             <input
               type="number"
               step="any"
               value={draft.maxFloors || ''}
-              placeholder="0 = غير مذكور"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) => updateField('maxFloors', Number(e.target.value) || 0)}
               className={inputStyle(!draft.maxFloors || draft.maxFloors <= 0)}
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">نسبة البناء المذكورة (%)</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              نسبة البناء المسموحة — الدور الأرضي (%)
+              <UnclearTag show={!draft.allowedCoveragePercentage} />
+            </label>
             <input
               type="number"
               step="any"
               value={draft.allowedCoveragePercentage || ''}
-              placeholder="0 = غير مذكور"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) => updateField('allowedCoveragePercentage', Number(e.target.value) || 0)}
               className={inputStyle(!draft.allowedCoveragePercentage)}
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">الارتفاع الأقصى (م)</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              نسبة البناء المسموحة — الأدوار العليا (%)
+              <UnclearTag
+                show={
+                  draft.upperFloorCoveragePercentage === null ||
+                  draft.upperFloorCoveragePercentage === undefined ||
+                  draft.upperFloorCoveragePercentage <= 0
+                }
+              />
+            </label>
+            <input
+              type="number"
+              step="any"
+              value={draft.upperFloorCoveragePercentage ?? ''}
+              placeholder="غير مقروء بوضوح"
+              onChange={(e) =>
+                updateField(
+                  'upperFloorCoveragePercentage',
+                  e.target.value === '' ? null : Number(e.target.value)
+                )
+              }
+              className={inputStyle(
+                draft.upperFloorCoveragePercentage === null ||
+                  draft.upperFloorCoveragePercentage === undefined ||
+                  draft.upperFloorCoveragePercentage <= 0
+              )}
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              الارتفاع الأقصى (م)
+              <UnclearTag show={!draft.maxHeightMeters} />
+            </label>
             <input
               type="number"
               step="any"
               value={draft.maxHeightMeters || ''}
-              placeholder="0 = غير مذكور"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) => updateField('maxHeightMeters', Number(e.target.value) || 0)}
               className={inputStyle(!draft.maxHeightMeters)}
             />
@@ -589,7 +681,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
             <input
               type="number"
               value={draft.totalUnitsCount ?? ''}
-              placeholder="غير مذكور"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) =>
                 updateField('totalUnitsCount', e.target.value === '' ? null : Number(e.target.value))
               }
@@ -598,11 +690,14 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">عدد المواقف المذكور</label>
+            <label className="block text-[11px] font-bold text-[#B0B8D4] mb-1">
+              متطلبات المواقف (عدد المواقف)
+              <UnclearTag show={!draft.parkingSpotsRequired} />
+            </label>
             <input
               type="number"
               value={draft.parkingSpotsRequired || ''}
-              placeholder="0 = غير مذكور"
+              placeholder="غير مقروء بوضوح"
               onChange={(e) => updateField('parkingSpotsRequired', Number(e.target.value) || 0)}
               className={inputStyle(!draft.parkingSpotsRequired)}
             />
@@ -643,12 +738,12 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
                 return (
                   <tr key={dir}>
                     <td className="py-2 px-3 font-bold text-[#F8F9FF] whitespace-nowrap">{dirTitle}</td>
-                    <td className="py-2 px-3 min-w-[100px]">
+                    <td className="py-2 px-3 min-w-[115px]">
                       <input
                         type="number"
                         step="any"
                         value={b.length || ''}
-                        placeholder="0"
+                        placeholder="غير مقروء بوضوح"
                         onChange={(e) => updateBoundary(dir, 'length', Number(e.target.value) || 0)}
                         className={inputStyle(!b.length || b.length <= 0)}
                       />
@@ -665,13 +760,13 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
                         <option value="public_park">حديقة عامة</option>
                       </select>
                     </td>
-                    <td className="py-2 px-3 min-w-[100px]">
+                    <td className="py-2 px-3 min-w-[115px]">
                       <input
                         type="number"
                         step="any"
                         value={b.streetWidth ?? ''}
                         disabled={b.boundaryType !== 'street'}
-                        placeholder={b.boundaryType === 'street' ? 'غير مذكور' : '-'}
+                        placeholder={b.boundaryType === 'street' ? 'غير مقروء بوضوح' : '-'}
                         onChange={(e) =>
                           updateBoundary(
                             dir,
@@ -700,16 +795,16 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
                         className={inputStyle(false)}
                       />
                     </td>
-                    <td className="py-2 px-3 min-w-[105px]">
+                    <td className="py-2 px-3 min-w-[115px]">
                       <input
                         type="number"
                         step="any"
                         value={b.actualSetback || ''}
-                        placeholder="غير مذكور"
+                        placeholder="غير مقروء بوضوح"
                         onChange={(e) =>
                           updateBoundary(dir, 'actualSetback', Number(e.target.value) || 0)
                         }
-                        className={inputStyle(false)}
+                        className={inputStyle(!b.actualSetback || b.actualSetback <= 0)}
                       />
                     </td>
                   </tr>
@@ -884,11 +979,53 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
         })()}
       </div>
 
-      {/* Section 4: Literal Notes */}
+      {/* Section 4: Special Conditions Written in Documents */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-[#F59E0B]">
+            4. الشروط الخاصة المكتوبة في المستندات
+          </span>
+          <button
+            type="button"
+            onClick={handleAddSpecialCondition}
+            className="text-[11px] px-2.5 py-1 rounded bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 text-[#FDE68A] border border-[#F59E0B]/40 cursor-pointer"
+          >
+            + إضافة شرط خاص
+          </button>
+        </div>
+        {(draft.specialConditions || []).length === 0 ? (
+          <div className="text-[11px] text-[#94A3B8] bg-[#0A0F1C]/60 border border-[#1E293B] rounded-lg px-3 py-2">
+            لا توجد شروط خاصة مستخرجة من المستند — يمكنك إضافة أي شرط مكتوب يدوياً.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {(draft.specialConditions || []).map((cond, idx) => (
+              <div key={idx} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={cond}
+                  placeholder="اكتب الشرط الخاص كما ورد في الرخصة/القرار المساحي"
+                  onChange={(e) => handleSpecialConditionChange(idx, e.target.value)}
+                  className={inputStyle(isMissingOrUnclear(cond))}
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveSpecialCondition(idx)}
+                  className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/20 border border-[#1E293B] cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Section 5: Literal Notes */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-bold text-[#B0B8D4]">
-            4. الملاحظات والاشتراطات الواردة في المستند
+            5. الملاحظات والاشتراطات الإضافية
           </span>
           <button
             type="button"
@@ -919,12 +1056,72 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
         </div>
       </div>
 
+      {/* Section 6: Live Internal Consistency Checks */}
+      <div className="space-y-2.5 pt-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#F8F9FF]">
+            {consistency.errorCount > 0 ? (
+              <ShieldAlert className="w-4 h-4 text-red-400" />
+            ) : consistency.warningCount > 0 ? (
+              <AlertTriangle className="w-4 h-4 text-[#F59E0B]" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+            )}
+            <span>6. فحوص الاتساق الداخلي للمستند (تُحدَّث فورياً أثناء التحرير)</span>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] font-bold">
+            {consistency.errorCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40">
+                {consistency.errorCount} تعارض حرج
+              </span>
+            )}
+            {consistency.warningCount > 0 && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-[#FDE68A] border border-[#F59E0B]/40">
+                {consistency.warningCount} تحذير
+              </span>
+            )}
+            {consistency.errorCount === 0 && consistency.warningCount === 0 && (
+              <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                البيانات متسقة داخلياً
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {consistency.checks.map((chk) => (
+            <div
+              key={chk.id}
+              className={`p-3 rounded-xl border text-xs space-y-1 ${
+                chk.severity === 'error'
+                  ? 'bg-red-950/35 border-red-500/50 text-red-100'
+                  : chk.severity === 'warning'
+                  ? 'bg-amber-950/30 border-[#F59E0B]/45 text-[#FDE68A]'
+                  : 'bg-emerald-950/25 border-emerald-500/35 text-emerald-100'
+              }`}
+            >
+              <div className="font-bold flex items-center gap-1.5">
+                {chk.severity === 'error' ? (
+                  <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                ) : chk.severity === 'warning' ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                )}
+                <span>{chk.title}</span>
+              </div>
+              <p className="text-[11px] opacity-90 leading-relaxed">{chk.detail}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* Confirmation CTA */}
       <div className="pt-4 border-t border-[#1E293B] flex flex-col sm:flex-row items-center justify-between gap-3">
         <span className="text-[11px] text-[#B0B8D4]">
-          لن يتم رسم أي أدوار أو ملاحق أو محلات غير مدرجة في الجدول المعتمد أعلاه.
+          لن يُولَّد أي مخطط أو واجهة أو تقرير من بيانات غير مؤكدة. بالضغط على «تأكيد البيانات» تصبح هذه القيم المصدر الوحيد للحقيقة لكل الوكلاء.
         </span>
-        <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+        <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end shrink-0">
           <button
             type="button"
             onClick={onCancel}
@@ -940,7 +1137,7 @@ export const DocumentReviewTable: React.FC<DocumentReviewTableProps> = ({
             className="px-6 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D98A00] text-slate-950 font-extrabold text-xs sm:text-sm shadow-lg shadow-[#F59E0B]/20 flex items-center gap-2 transition disabled:opacity-50 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>{isLoading ? 'جاري التوليد...' : 'اعتماد البيانات وتوليد المخططات المطابقة'}</span>
+            <span>{isLoading ? 'جاري الاعتماد...' : 'تأكيد البيانات'}</span>
           </button>
         </div>
       </div>

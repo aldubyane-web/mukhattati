@@ -139,11 +139,18 @@ async function generateContentWithFallback(
 
 // Helper: Normalize literal string without inventing defaults
 function normalizeLiteralText(val: any): string {
-  if (typeof val !== 'string') return 'غير مذكور في المستند';
+  if (typeof val !== 'string') return 'غير مقروء بوضوح';
   const trimmed = val.trim();
-  if (!trimmed) return 'غير مذكور في المستند';
-  if (trimmed === 'غير واضح' || trimmed.includes('غير واضح')) return 'غير واضح';
-  if (trimmed === 'غير مذكور' || trimmed === 'غير مذكور في المستند') return 'غير مذكور في المستند';
+  if (!trimmed) return 'غير مقروء بوضوح';
+  if (
+    trimmed === 'غير واضح' ||
+    trimmed.includes('غير واضح') ||
+    trimmed === 'غير مقروء' ||
+    trimmed.includes('غير مقروء')
+  ) {
+    return 'غير مقروء بوضوح';
+  }
+  if (trimmed === 'غير مذكور' || trimmed === 'غير مذكور في المستند') return 'غير مقروء بوضوح';
   return trimmed;
 }
 
@@ -262,8 +269,11 @@ app.post('/api/analyze-documents', async (req, res) => {
    - استخرج طول كل حد (شمال، جنوب، شرق، غرب) بكامل كسوره العشرية (مثال: 22.35)، نوعه (street / neighbor / passage / public_park)، عرض الشارع، اسم الشارع أو الجار حرفياً، والوصف الحرفي للحد (literalDescription).
    - استخرج قيمة الارتداد المطبوع/المشروط في الرخصة لكل جهة (printedSetback) فقط إذا ذُكرت صراحةً في المستند (وإلا null). لا تحسب ارتداداً وتنسبه للمستند!
 
-4. الملاحظات والاشتراطات:
-   - انقل جميع الملاحظات والاشتراطات الواردة في المستند كما هي في extractedNotes (أو مصفوفة فارغة إن لم توجد).
+4. نسب البناء والشروط الخاصة والملاحظات:
+   - استخرج نسبة البناء المسموحة للدور الأرضي (allowedCoveragePercentage) ونسبة البناء المسموحة للأدوار العليا (upperFloorCoveragePercentage) كرقمين منفصلين فقط إن ذُكرا صراحةً (وإلا null — يُمنع التخمين تماماً!).
+   - انقل جميع الشروط الخاصة المكتوبة في المستندات حرفياً في specialConditions (أو مصفوفة فارغة إن لم توجد).
+   - انقل جميع الملاحظات والاشتراطات العامة الواردة في المستند كما هي في extractedNotes (أو مصفوفة فارغة إن لم توجد).
+   - لأي حقل نصي غير مقروء أو غير مذكور اكتب حرفياً: "غير مقروء بوضوح". ولأي حقل رقمي غير مقروء أعد null ولا تخمّن أي رقم أبداً!
 
 أعد النتيجة بصيغة JSON مطابقة للمخطط الصارم المحدد فقط.`,
       });
@@ -301,6 +311,7 @@ app.post('/api/analyze-documents', async (req, res) => {
                   zoning: { type: Type.STRING, description: 'residential, commercial, markets_centers, or malls_public' },
                   zoningArabic: { type: Type.STRING },
                   allowedCoveragePercentage: { type: Type.NUMBER, nullable: true },
+                  upperFloorCoveragePercentage: { type: Type.NUMBER, nullable: true },
                   floorAreaRatioFAR: { type: Type.NUMBER, nullable: true },
                   maxFloors: { type: Type.NUMBER, nullable: true },
                   maxHeightMeters: { type: Type.NUMBER, nullable: true },
@@ -355,6 +366,10 @@ app.post('/api/analyze-documents', async (req, res) => {
                       },
                       required: ['name', 'floorType'],
                     },
+                  },
+                  specialConditions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
                   },
                   extractedNotes: {
                     type: Type.ARRAY,
@@ -514,16 +529,36 @@ app.post('/api/analyze-documents', async (req, res) => {
 
       const buildingTypeLiteral = normalizeLiteralText(extracted.buildingTypeLiteral || extracted.zoningArabic);
 
+      const upperCovParsed = parseOptionalNumber(extracted.upperFloorCoveragePercentage);
+      const groundCovParsed = parseOptionalNumber(extracted.allowedCoveragePercentage);
+      const maxHeightParsed = parseOptionalNumber(extracted.maxHeightMeters);
+      const parkingParsed = parseOptionalNumber(extracted.parkingSpotsPrinted);
+
       const missingList = new Set<string>(
         Array.isArray(extracted.missingOrUnclearFields)
           ? extracted.missingOrUnclearFields.filter((s: any) => typeof s === 'string' && s.trim())
           : []
       );
+      if (normalizeLiteralText(extracted.plotNumber) === 'غير مقروء بوضوح') missingList.add('رقم القطعة');
+      if (normalizeLiteralText(extracted.neighborhood) === 'غير مقروء بوضوح') missingList.add('الحي');
       if (totalArea <= 0) missingList.add('مساحة الأرض الإجمالية (م²)');
       if (nLen <= 0) missingList.add('طول الحد الشمالي (م)');
       if (sLen <= 0) missingList.add('طول الحد الجنوبي (م)');
       if (eLen <= 0) missingList.add('طول الحد الشرقي (م)');
       if (wLen <= 0) missingList.add('طول الحد الغربي (م)');
+      if (nType === 'street' && nStreetW === null) missingList.add('عرض الشارع الشمالي (م)');
+      if (sType === 'street' && sStreetW === null) missingList.add('عرض الشارع الجنوبي (م)');
+      if (eType === 'street' && eStreetW === null) missingList.add('عرض الشارع الشرقي (م)');
+      if (wType === 'street' && wStreetW === null) missingList.add('عرض الشارع الغربي (م)');
+      if (nSetback === null) missingList.add('ارتداد الشمال (م)');
+      if (sSetback === null) missingList.add('ارتداد الجنوب (م)');
+      if (eSetback === null) missingList.add('ارتداد الشرق (م)');
+      if (wSetback === null) missingList.add('ارتداد الغرب (م)');
+      if (groundCovParsed === null || groundCovParsed <= 0) missingList.add('نسبة البناء المسموحة للدور الأرضي (%)');
+      if (upperCovParsed === null || upperCovParsed <= 0) missingList.add('نسبة البناء المسموحة للأدوار العليا (%)');
+      if (parsedMaxFloors <= 0) missingList.add('عدد الأدوار المسموح');
+      if (maxHeightParsed === null || maxHeightParsed <= 0) missingList.add('أقصى ارتفاع مسموح (م)');
+      if (parkingParsed === null || parkingParsed <= 0) missingList.add('متطلبات المواقف');
 
       const shopComps = parsedComponents.filter((c) => c.floorType === 'commercial_shops');
       const totalShopsUnits = shopComps.reduce((s, c) => s + (c.unitsCount || 0), 0);
@@ -620,11 +655,15 @@ app.post('/api/analyze-documents', async (req, res) => {
             literalDescription: normalizeLiteralText(extracted.westLiteralDescription),
           },
         },
-        allowedCoveragePercentage: parseOptionalNumber(extracted.allowedCoveragePercentage) || 0,
+        allowedCoveragePercentage: groundCovParsed || 0,
+        upperFloorCoveragePercentage: upperCovParsed,
         maxFloors: parsedMaxFloors,
-        maxHeightMeters: parseOptionalNumber(extracted.maxHeightMeters) || 0,
+        maxHeightMeters: maxHeightParsed || 0,
         floorAreaRatioFAR: parseOptionalNumber(extracted.floorAreaRatioFAR) || 0,
-        parkingSpotsRequired: parseOptionalNumber(extracted.parkingSpotsPrinted) || 0,
+        parkingSpotsRequired: parkingParsed || 0,
+        specialConditions: Array.isArray(extracted.specialConditions)
+          ? extracted.specialConditions.map((s: any) => String(s || '').trim()).filter(Boolean)
+          : [],
         netFloorAreas:
           groundCompArea || firstCompArea || typicalCompArea || annexCompArea || basementCompArea || printedTotalBUA
             ? {

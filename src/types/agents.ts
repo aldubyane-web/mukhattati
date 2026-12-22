@@ -64,6 +64,7 @@ export interface DesignBrief {
     west: number;
   };
   maxCoveragePct: number;
+  upperFloorCoveragePct?: number | null;
   maxFAR: number;
   maxFloors: number;
   maxHeightM: number;
@@ -80,6 +81,7 @@ export interface DesignBrief {
     east: number;
     west: number;
   };
+  specialConditions?: string[];
   constraintsNotes: string[];
   summary: string;
   disclaimer: string;

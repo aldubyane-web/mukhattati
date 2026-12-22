@@ -8,12 +8,14 @@ import {
   TextAgentProvider,
 } from '../types/agents';
 import { callTextAgentStructured } from './textProviderRouter';
+import { runDocumentConsistencyChecks } from '../utils/documentConsistencyChecks';
 
 const ORCHESTRATOR_SYSTEM_PROMPT = `أنت المنسّق المعماري الرئيسي (Orchestrator Agent) ضمن فريق تصميم متعدد الوكلاء لمشاريع البناء في المملكة العربية السعودية وفق إطار كود البناء السعودي (SBC).
-مهمتك: دمج بيانات القرار المساحي ورخصة البناء المرفوعة مع نموذج متطلبات العميل، وإنتاج «موجز تصميم واحد موحّد» (Design Brief) واضح ودقيق يُعرض للمستخدم للتأكيد قبل تشغيل أي وكيل مخططات أو واجهات.
-قواعد صارمة:
-- حافظ على الأرقام الحرفية للأرض والحدود والارتدادات والنسب من الرخصة/القرار المساحي دون اختراع أرقام تتعارض معها.
-- إذا كان أحد الحقول مفقوداً أو غير واضح، اذكر ذلك في constraintsNotes ليراجعه المستخدم.
+مهمتك: دمج بيانات القرار المساحي ورخصة البناء المؤكدة من المستخدم مع نموذج متطلبات العميل، وإنتاج «موجز تصميم واحد موحّد» (Design Brief) يكون المصدر الوحيد للحقيقة لجميع الوكلاء اللاحقين.
+قواعد صارمة لا تقبل الاستثناء:
+- البيانات المؤكدة من المستخدم هي المصدر الوحيد للحقيقة — حافظ على الأرقام الحرفية للأرض والحدود والارتدادات ونسبة الدور الأرضي ونسبة الأدوار العليا والارتفاع وعدد المواقف والشروط الخاصة دون تغيير.
+- يُمنع تماماً تخمين أو اختراع أي رقم لأي حقل غير مقروء أو مفقود أو موسوم بعبارة «غير مقروء بوضوح».
+- إذا كان أحد الحقول موسومًا «غير مقروء بوضوح» أو ظهرت تحذيرات اتساق داخلي، اذكر ذلك بوضوح في constraintsNotes ليراجعه المستخدم قبل الاعتماد.
 - لا تدّعِ أبداً أي اعتماد رسمي أو رخصة صادرة؛ هذا موجز أولي للمفاهيم فقط.
 - اكتب جميع النصوص بعربية هندسية واضحة ومختصرة.`;
 
@@ -191,8 +193,32 @@ export function buildLocalDesignBrief(
   );
 
   const notes: string[] = [];
+  const consistency = runDocumentConsistencyChecks(landData);
+  const unreadableFields: string[] = [];
+  const isUnreadableText = (v?: string | null) =>
+    !v || v.trim() === '' || v.includes('غير مقروء') || v.includes('غير مذكور') || v.includes('غير واضح');
+  if (isUnreadableText(landData.plotNumber)) unreadableFields.push('رقم القطعة');
+  if (isUnreadableText(landData.neighborhood)) unreadableFields.push('الحي');
+  if (!Number(landData.totalArea)) unreadableFields.push('مساحة الأرض الإجمالية');
+  if (!Number(landData.allowedCoveragePercentage)) unreadableFields.push('نسبة البناء للدور الأرضي');
+  if (!Number(landData.upperFloorCoveragePercentage)) unreadableFields.push('نسبة البناء للأدوار العليا');
+  if (!Number(landData.maxFloors)) unreadableFields.push('عدد الأدوار المسموح');
+  if (!Number(landData.maxHeightMeters)) unreadableFields.push('أقصى ارتفاع');
+  if (!Number(landData.parkingSpotsRequired)) unreadableFields.push('متطلبات المواقف');
+
+  if (unreadableFields.length > 0) {
+    notes.push(`حقول غير مقروءة بوضوح من المستند (تحتاج تحقق/إدخال من المستخدم): ${unreadableFields.join('، ')}`);
+  }
   if (landData.missingOrUnclearFields && landData.missingOrUnclearFields.length > 0) {
     notes.push(`حقول تحتاج مراجعة من المستند: ${landData.missingOrUnclearFields.join('، ')}`);
+  }
+  for (const chk of consistency.checks) {
+    if (chk.severity === 'error' || chk.severity === 'warning') {
+      notes.push(`${chk.severity === 'error' ? 'تعارض اتساق' : 'تحذير اتساق'}: ${chk.title} — ${chk.detail}`);
+    }
+  }
+  if (Array.isArray(landData.specialConditions) && landData.specialConditions.length > 0) {
+    notes.push(`شروط خاصة من المستند: ${landData.specialConditions.join(' | ')}`);
   }
   notes.push(`الحد الأقصى لبصمة الدور الأرضي محسوب وفق الأقل بين الارتدادات (${footprintBySetbacks} م²) ونسبة التغطية (${footprintByCoverage} م²).`);
   notes.push(`الملحق العلوي (إن وُجد) مقيد بنسبة 50% من مساحة الدور أسفله وفق اشتراطات SBC 1101 / البلدية.`);
@@ -201,19 +227,21 @@ export function buildLocalDesignBrief(
   }
 
   return {
-    projectTitle: `${landData.zoning === 'commercial' ? 'مبنى تجاري' : 'فيلا سكنية'} — ${landData.city || 'الرياض'} / ${landData.neighborhood || 'حي سكني'}`,
-    city: landData.city || 'غير مذكور في المستند',
-    neighborhood: landData.neighborhood || 'غير مذكور في المستند',
-    plotNumber: landData.plotNumber || 'غير مذكور في المستند',
-    planNumber: landData.planNumber || 'غير مذكور في المستند',
-    licenseNumber: landData.licenseNumber || landData.documentNumber || 'غير مذكور في المستند',
-    deedNumber: landData.deedNumber || 'غير مذكور في المستند',
+    projectTitle: `${landData.zoning === 'commercial' ? 'مبنى تجاري' : 'فيلا سكنية'} — ${landData.city || 'غير مقروء بوضوح'} / ${landData.neighborhood || 'غير مقروء بوضوح'}`,
+    city: landData.city || 'غير مقروء بوضوح',
+    neighborhood: landData.neighborhood || 'غير مقروء بوضوح',
+    plotNumber: landData.plotNumber || 'غير مقروء بوضوح',
+    planNumber: landData.planNumber || 'غير مقروء بوضوح',
+    licenseNumber: landData.licenseNumber || landData.documentNumber || 'غير مقروء بوضوح',
+    deedNumber: landData.deedNumber || 'غير مقروء بوضوح',
     zoning: landData.zoning,
     zoningArabic: landData.zoningArabic,
     plotAreaM2,
     dimensions: { northM: n, southM: s, eastM: e, westM: w },
     setbacksM,
     maxCoveragePct,
+    upperFloorCoveragePct: landData.upperFloorCoveragePercentage ?? null,
+    specialConditions: landData.specialConditions || [],
     maxFAR,
     maxFloors,
     maxHeightM,
@@ -231,7 +259,7 @@ export function buildLocalDesignBrief(
       west: Number(landData.boundaries.west.streetWidth) || 0,
     },
     constraintsNotes: notes,
-    summary: `موجز تصميم موحّد لأرض بمساحة ${plotAreaM2} م² (${landData.zoningArabic})، بأبعاد شمال ${n}م × جنوب ${s}م × شرق ${e}م × غرب ${w}م، بنسبة تغطية قصوى ${maxCoveragePct}% و${targetFloors} أدوار مستهدفة بفئة ميزانية (${getBudgetTierArabic(requirements.budgetTier)}).`,
+    summary: `موجز تصميم موحّد لأرض بمساحة ${plotAreaM2} م² (${landData.zoningArabic})، بأبعاد شمال ${n}م × جنوب ${s}م × شرق ${e}م × غرب ${w}م، بنسبة تغطية أرضي ${maxCoveragePct}%${landData.upperFloorCoveragePercentage ? ` وعليا ${landData.upperFloorCoveragePercentage}%` : ''} و${targetFloors} أدوار مستهدفة بفئة ميزانية (${getBudgetTierArabic(requirements.budgetTier)}).`,
     disclaimer: CONCEPT_DISCLAIMER_AR,
     source: 'local_engine',
     generatedAt: new Date().toISOString(),
@@ -262,10 +290,12 @@ ${JSON.stringify(
     totalArea: landData.totalArea,
     boundaries: landData.boundaries,
     allowedCoveragePercentage: landData.allowedCoveragePercentage,
+    upperFloorCoveragePercentage: landData.upperFloorCoveragePercentage ?? null,
     floorAreaRatioFAR: landData.floorAreaRatioFAR,
     maxFloors: landData.maxFloors,
     maxHeightMeters: landData.maxHeightMeters,
     parkingSpotsRequired: landData.parkingSpotsRequired,
+    specialConditions: landData.specialConditions || [],
     extractedComponents: landData.extractedComponents || [],
     missingOrUnclearFields: landData.missingOrUnclearFields || [],
     notes: landData.notes || [],

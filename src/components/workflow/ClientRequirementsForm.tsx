@@ -1,5 +1,5 @@
 import React from 'react';
-import { BedDouble, Car, ClipboardList, Cpu, Loader2, Sparkles, Wallet } from 'lucide-react';
+import { AlertTriangle, BedDouble, Car, CheckCircle2, ClipboardList, Cpu, Loader2, Sparkles, Wallet } from 'lucide-react';
 import { LandDocumentData } from '../../types';
 import { BudgetTierId, ClientRequirements, getBudgetTierArabic } from '../../types/agents';
 
@@ -13,6 +13,7 @@ interface ClientRequirementsFormProps {
   onChange: (next: ClientRequirements) => void;
   onRunGemini: () => void;
   onRunLocal: () => void;
+  onOpenReviewTable?: () => void;
 }
 
 export const ClientRequirementsForm: React.FC<ClientRequirementsFormProps> = ({
@@ -25,7 +26,9 @@ export const ClientRequirementsForm: React.FC<ClientRequirementsFormProps> = ({
   onChange,
   onRunGemini,
   onRunLocal,
+  onOpenReviewTable,
 }) => {
+  const isUnconfirmedUpload = Boolean(landData.extractedByAI && !landData.isUserConfirmed);
   const update = <K extends keyof ClientRequirements>(key: K, val: ClientRequirements[K]) => {
     onChange({ ...requirements, [key]: val });
   };
@@ -47,6 +50,38 @@ export const ClientRequirementsForm: React.FC<ClientRequirementsFormProps> = ({
           </p>
         </div>
         <ClipboardList className="w-6 h-6 text-[#F59E0B] shrink-0" />
+      </div>
+
+      {/* Document Confirmation Gate Status */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl border text-xs ${
+          landData.isUserConfirmed
+            ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
+            : 'bg-amber-950/30 border-[#F59E0B]/45 text-[#FDE68A]'
+        }`}
+      >
+        <div className="flex items-center gap-2 font-bold">
+          {landData.isUserConfirmed ? (
+            <>
+              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+              <span>بيانات المستند مؤكَّدة (مصدر الحقيقة الوحيد)</span>
+            </>
+          ) : (
+            <>
+              <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+              <span>بانتظار تأكيد البيانات</span>
+            </>
+          )}
+        </div>
+        {onOpenReviewTable && (
+          <button
+            type="button"
+            onClick={onOpenReviewTable}
+            className="px-3 py-1.5 rounded-lg bg-[#0A0F1C] hover:bg-[#1E293B] border border-[#F59E0B]/50 text-[#FDE68A] font-bold text-[11px] cursor-pointer"
+          >
+            {landData.isUserConfirmed ? 'تعديل جدول البيانات المؤكدة' : 'مراجعة وتأكيد البيانات'}
+          </button>
+        )}
       </div>
 
       {/* Form Grid */}
@@ -197,9 +232,9 @@ export const ClientRequirementsForm: React.FC<ClientRequirementsFormProps> = ({
       <div className="flex flex-wrap items-center gap-2.5 pt-2">
         <button
           type="button"
-          disabled={isGenerating}
+          disabled={isGenerating || isUnconfirmedUpload}
           onClick={onRunGemini}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D98A00] text-slate-950 font-black text-xs shadow-md shadow-[#F59E0B]/20 disabled:opacity-50 transition cursor-pointer"
+          className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#D98A00] text-slate-950 font-black text-xs shadow-md shadow-[#F59E0B]/20 disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
         >
           {isGenerating ? (
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -211,9 +246,9 @@ export const ClientRequirementsForm: React.FC<ClientRequirementsFormProps> = ({
 
         <button
           type="button"
-          disabled={isGenerating}
+          disabled={isGenerating || isUnconfirmedUpload}
           onClick={onRunLocal}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A0F1C] hover:bg-[#1E293B] text-[#E2E8F0] border border-[#1E293B] font-bold text-xs disabled:opacity-50 transition cursor-pointer"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0A0F1C] hover:bg-[#1E293B] text-[#E2E8F0] border border-[#1E293B] font-bold text-xs disabled:opacity-50 disabled:cursor-not-allowed transition cursor-pointer"
         >
           <Cpu className="w-4 h-4 text-[#F59E0B]" />
           <span>{hasClientKey ? 'بناء سريع بالمحرك المحلي' : 'معاينة أولية بالمحرك المحلي'}</span>

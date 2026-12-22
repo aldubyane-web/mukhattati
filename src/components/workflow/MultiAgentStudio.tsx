@@ -48,6 +48,7 @@ interface MultiAgentStudioProps {
     plan: AgentPlanVariant | null;
     facade: AgentFacadeProposal | null;
   }) => void;
+  onOpenReviewTable?: () => void;
   onExportDXF: () => void;
   onPrintPDF: () => void;
 }
@@ -55,6 +56,7 @@ interface MultiAgentStudioProps {
 export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   landData,
   onSyncSelection,
+  onOpenReviewTable,
   onExportDXF,
   onPrintPDF,
 }) => {
@@ -80,6 +82,29 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   const activeProviderHasKey = hasKeyForProvider(activeProvider);
   const activeProviderLabel = getProviderLabelArabic(activeProvider);
   const activeMissingKeyName = getMissingKeyVarName(activeProvider);
+  const isUnconfirmedUpload = Boolean(landData.extractedByAI && !landData.isUserConfirmed);
+
+  const buildLandSig = (d?: LandDocumentData | null) =>
+    d
+      ? [
+          d.plotNumber || '',
+          d.totalArea || 0,
+          d.boundaries?.north?.length || 0,
+          d.boundaries?.south?.length || 0,
+          d.boundaries?.east?.length || 0,
+          d.boundaries?.west?.length || 0,
+          d.boundaries?.north?.actualSetback || 0,
+          d.boundaries?.south?.actualSetback || 0,
+          d.boundaries?.east?.actualSetback || 0,
+          d.boundaries?.west?.actualSetback || 0,
+          d.allowedCoveragePercentage || 0,
+          d.upperFloorCoveragePercentage ?? '',
+          d.maxFloors || 0,
+          d.maxHeightMeters || 0,
+          d.parkingSpotsRequired || 0,
+          (d.specialConditions || []).join('|'),
+        ].join('::')
+      : '';
 
   // Ephemeral loading/error states per agent (never overwrites persisted session data)
   const [loadingBrief, setLoadingBrief] = useState(false);
@@ -108,6 +133,43 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   useEffect(() => {
     saveActiveSessionId(activeSession.id);
   }, [activeSession.id]);
+
+  // Reset stale downstream outputs whenever a DIFFERENT confirmed document becomes the single source of truth
+  const currentLandSig = buildLandSig(landData);
+  const sessionLandSig = buildLandSig(activeSession.sourceLandData);
+  useEffect(() => {
+    if (!landData.isUserConfirmed) return;
+    if (!activeSession.sourceLandData || currentLandSig === sessionLandSig) return;
+    const hasAnyOutputs = Boolean(
+      activeSession.brief ||
+        activeSession.planA ||
+        activeSession.planB ||
+        Object.keys(activeSession.facades || {}).length > 0 ||
+        activeSession.sbcReport ||
+        activeSession.boqReport ||
+        activeSession.finalReview
+    );
+    if (!hasAnyOutputs) {
+      patchSession((s) => ({ ...s, sourceLandData: landData }));
+      return;
+    }
+    patchSession((s) => ({
+      ...s,
+      sourceLandData: landData,
+      brief: null,
+      briefConfirmed: false,
+      planA: null,
+      planB: null,
+      selectedPlanId: null,
+      facades: {},
+      selectedFacadeId: null,
+      sbcReport: null,
+      boqReport: null,
+      finalReview: null,
+      activeStep: 'brief',
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentLandSig, landData.isUserConfirmed, activeSession.id]);
 
   // Sync chosen plan & facade to parent App so 2D CAD, 3D viewer, DXF, PDF stay aligned
   useEffect(() => {
@@ -169,6 +231,10 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
 
   // 1) Orchestrator
   const handleRunOrchestrator = async (mode: 'provider' | 'local') => {
+    if (isUnconfirmedUpload) {
+      setErrorBrief('يرجى مراجعة البيانات المستخرجة والضغط على «تأكيد البيانات» أولاً قبل تشغيل المنسّق.');
+      return;
+    }
     setLoadingBrief(true);
     setErrorBrief(null);
     try {
@@ -242,7 +308,7 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   };
 
   const handleConfirmAndGeneratePlans = async () => {
-    if (!activeSession.brief) return;
+    if (!activeSession.brief || isUnconfirmedUpload) return;
     const confirmedBrief = activeSession.brief;
     patchSession((s) => ({
       ...s,
@@ -307,7 +373,7 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   const handleGenerateAllFacades = async (planOverride?: AgentPlanVariant) => {
     const plan = planOverride || getSelectedPlan();
     const brief = activeSession.brief;
-    if (!plan || !brief) return;
+    if (!plan || !brief || isUnconfirmedUpload) return;
 
     const useGemini = clientKeyAvailable && plan.source !== 'local_engine';
     const styles: FacadeStyleType[] = ['modern_luxury', 'saudi_heritage_luxury'];
@@ -414,7 +480,7 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
   const handleRunAllSupport = async (facadeOverride?: AgentFacadeProposal | null) => {
     const plan = getSelectedPlan();
     const brief = activeSession.brief;
-    if (!plan || !brief) return;
+    if (!plan || !brief || isUnconfirmedUpload) return;
 
     const facade =
       facadeOverride !== undefined
@@ -486,6 +552,7 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
           }
           onRunGemini={() => handleRunOrchestrator('provider')}
           onRunLocal={() => handleRunOrchestrator('local')}
+          onOpenReviewTable={onOpenReviewTable}
         />
       )}
 

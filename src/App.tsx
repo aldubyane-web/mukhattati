@@ -238,6 +238,7 @@ export function App() {
       zoningReason: rawData.zoningReason || 'تصنيف معتمد وفق كود البناء السعودي SBC',
       boundaries: rawData.boundaries!,
       allowedCoveragePercentage: rawData.allowedCoveragePercentage || 60,
+      upperFloorCoveragePercentage: rawData.upperFloorCoveragePercentage ?? null,
       maxFloors: rawData.maxFloors || 2,
       maxHeightMeters: rawData.maxHeightMeters || 12.0,
       floorAreaRatioFAR: rawData.floorAreaRatioFAR || 1.8,
@@ -246,6 +247,7 @@ export function App() {
       sbcCodesApplied: rawData.sbcCodesApplied,
       extractedByAI: rawData.extractedByAI,
       commercialShopsConfig: rawData.commercialShopsConfig,
+      specialConditions: rawData.specialConditions || [],
       notes: rawData.notes?.length ? rawData.notes : ['تمت المطابقة مع الكود السعودي'],
     };
 
@@ -265,13 +267,27 @@ export function App() {
         east: { ...initialLand.boundaries.east, requiredSetback: sbc.setbacks.east, actualSetback: pickSetback(initialLand.boundaries.east, sbc.setbacks.east) },
         west: { ...initialLand.boundaries.west, requiredSetback: sbc.setbacks.west, actualSetback: pickSetback(initialLand.boundaries.west, sbc.setbacks.west) },
       },
-      allowedCoveragePercentage: sbc.allowedCoveragePercentage,
-      maxFloors: sbc.maxFloors,
-      maxHeightMeters: sbc.maxHeightMeters,
+      allowedCoveragePercentage:
+        keepConfirmed && Number(initialLand.allowedCoveragePercentage) > 0
+          ? Number(initialLand.allowedCoveragePercentage)
+          : sbc.allowedCoveragePercentage,
+      upperFloorCoveragePercentage: initialLand.upperFloorCoveragePercentage ?? null,
+      maxFloors:
+        keepConfirmed && Number(initialLand.maxFloors) > 0
+          ? Number(initialLand.maxFloors)
+          : sbc.maxFloors,
+      maxHeightMeters:
+        keepConfirmed && Number(initialLand.maxHeightMeters) > 0
+          ? Number(initialLand.maxHeightMeters)
+          : sbc.maxHeightMeters,
       floorAreaRatioFAR: sbc.floorAreaRatioFAR,
-      parkingSpotsRequired: sbc.parkingSpotsRequired,
+      parkingSpotsRequired:
+        keepConfirmed && Number(initialLand.parkingSpotsRequired) > 0
+          ? Number(initialLand.parkingSpotsRequired)
+          : sbc.parkingSpotsRequired,
       netFloorAreas: sbc.netFloorAreas,
       sbcCodesApplied: sbc.sbcCodesApplied,
+      specialConditions: initialLand.specialConditions || [],
     };
 
     const blueprints = generateDistinctBlueprints(fullLand);
@@ -533,6 +549,16 @@ export function App() {
               <MultiAgentStudio
                 landData={analysisResult.landData}
                 onSyncSelection={(sel) => setAgentSelection(sel)}
+                onOpenReviewTable={() => {
+                  setPendingReview({
+                    data: analysisResult.landData,
+                    missingFields: analysisResult.landData.missingOrUnclearFields,
+                    message: 'يمكنك مراجعة وتعديل البيانات المستخرجة ثم الضغط على «تأكيد البيانات» لتصبح المصدر الوحيد للحقيقة لجميع الوكلاء.',
+                  });
+                  setTimeout(() => {
+                    document.getElementById('document-review-stage')?.scrollIntoView({ behavior: 'smooth' });
+                  }, 60);
+                }}
                 onExportDXF={handleExportDXF}
                 onPrintPDF={handlePrint}
               />

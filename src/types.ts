@@ -70,11 +70,13 @@ export interface LandDocumentData {
     east: BoundaryInfo;
     west: BoundaryInfo;
   };
-  allowedCoveragePercentage: number; // e.g. 60% for residential, 65% for commercial
+  allowedCoveragePercentage: number; // e.g. 60% for residential, 65% for commercial (ground floor)
+  upperFloorCoveragePercentage?: number | null; // e.g. 65% for first/typical floors, null if unreadable/not stated
   maxFloors: number; // e.g. 2.5 (Ground + 1 + Roof annex 50%)
   maxHeightMeters: number;
   floorAreaRatioFAR: number;
   parkingSpotsRequired: number;
+  specialConditions?: string[]; // verbatim special conditions written in permit/survey docs
   netFloorAreas?: NetFloorAreas;
   sbcCodesApplied?: string[];
   extractedByAI?: boolean;
