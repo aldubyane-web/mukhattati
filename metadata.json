@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix مُخطّطاتي — مصمم المخططات الهندسية الذكي",
+  "description": "تطبيق ذكي لقراءة وتفريغ القرارات المساحية ورخص البناء وتصميم 3 مخططات هندسية معمارية متطورة بمطابقة تامة للكود السعودي SBC وتقارير امتثال شاملة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
