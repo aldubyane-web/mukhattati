@@ -18,6 +18,7 @@ import {
   hasKeyForProvider,
   isAnyMissingKeyError,
 } from '../../agents/textProviderRouter';
+import { extractApiErrorDetails } from '../../utils/apiErrorFormat';
 import { buildLocalDesignBrief, runOrchestratorAgent } from '../../agents/orchestratorAgent';
 import { buildLocalFunctionalPlan, runPlannerFunctionalAgent } from '../../agents/plannerFunctionalAgent';
 import { buildLocalMaximizePlan, runPlannerMaximizeAgent } from '../../agents/plannerMaximizeAgent';
@@ -252,10 +253,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
         activeStep: 'confirm',
       }));
     } catch (err: any) {
+      const apiErr = extractApiErrorDetails(err);
       setErrorBrief(
         isAnyMissingKeyError(err)
           ? `مفتاح ${activeMissingKeyName} غير مضبوط في متغيرات البيئة لتشغيل (${activeProviderLabel}). يمكنك ضبطه أو استخدام زر «معاينة أولية بالمحرك المحلي» أدناه.`
-          : `تعذر تشغيل المنسّق (${activeProviderLabel}): ${err?.message || 'خطأ غير متوقع'}`
+          : `تعذر تشغيل المنسّق (${activeProviderLabel}): ${apiErr.rawLine}`
       );
     } finally {
       setLoadingBrief(false);
@@ -279,10 +281,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
           : buildLocalFunctionalPlan(brief);
         patchSession((s) => ({ ...s, planA: plan }));
       } catch (err: any) {
+        const apiErr = extractApiErrorDetails(err);
         setErrorPlanA(
           isAnyMissingKeyError(err)
             ? `مفتاح ${missingVar} غير مضبوط — أعد التوليد بعد ضبط المفتاح في متغيرات البيئة أو شغّل المعاينة المحلية.`
-            : err?.message || 'تعذر توليد المخطط أ.'
+            : `تعذر توليد المخطط أ: ${apiErr.rawLine}`
         );
       } finally {
         setLoadingPlanA(false);
@@ -296,10 +299,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
           : buildLocalMaximizePlan(brief);
         patchSession((s) => ({ ...s, planB: plan }));
       } catch (err: any) {
+        const apiErr = extractApiErrorDetails(err);
         setErrorPlanB(
           isAnyMissingKeyError(err)
             ? `مفتاح ${missingVar} غير مضبوط — أعد التوليد بعد ضبط المفتاح في متغيرات البيئة أو شغّل المعاينة المحلية.`
-            : err?.message || 'تعذر توليد المخطط ب.'
+            : `تعذر توليد المخطط ب: ${apiErr.rawLine}`
         );
       } finally {
         setLoadingPlanB(false);
@@ -359,11 +363,12 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
         facades: { ...s.facades, [styleId]: proposal },
       }));
     } catch (err: any) {
+      const apiErr = extractApiErrorDetails(err);
       setFacadeErrors((prev) => ({
         ...prev,
         [styleId]: isMissingKeyError(err)
           ? 'مفتاح VITE_GEMINI_API_KEY غير مضبوط.'
-          : err?.message || 'تعذر توليد الواجهة.',
+          : `تعذر توليد الواجهة: ${apiErr.rawLine}`,
       }));
     } finally {
       setFacadeLoading((prev) => ({ ...prev, [styleId]: false }));
@@ -412,10 +417,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
       patchSession((s) => ({ ...s, sbcReport: report }));
       return report;
     } catch (err: any) {
+      const apiErr = extractApiErrorDetails(err);
       setErrorSBC(
         isAnyMissingKeyError(err)
           ? `مفتاح ${getMissingKeyVarName(provider)} غير مضبوط لتشغيل (${getProviderLabelArabic(provider)}).`
-          : err?.message || 'خطأ في فحص SBC.'
+          : `خطأ في فحص SBC: ${apiErr.rawLine}`
       );
       return null;
     } finally {
@@ -439,10 +445,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
       patchSession((s) => ({ ...s, boqReport: report }));
       return report;
     } catch (err: any) {
+      const apiErr = extractApiErrorDetails(err);
       setErrorBOQ(
         isAnyMissingKeyError(err)
           ? `مفتاح ${getMissingKeyVarName(provider)} غير مضبوط لتشغيل (${getProviderLabelArabic(provider)}).`
-          : err?.message || 'خطأ في جدول الكميات.'
+          : `خطأ في جدول الكميات: ${apiErr.rawLine}`
       );
       return null;
     } finally {
@@ -467,10 +474,11 @@ export const MultiAgentStudio: React.FC<MultiAgentStudioProps> = ({
         : buildLocalFinalReview(brief, plan, facade, boq, sbc);
       patchSession((s) => ({ ...s, finalReview: report }));
     } catch (err: any) {
+      const apiErr = extractApiErrorDetails(err);
       setErrorReview(
         isAnyMissingKeyError(err)
           ? `مفتاح ${getMissingKeyVarName(provider)} غير مضبوط لتشغيل (${getProviderLabelArabic(provider)}).`
-          : err?.message || 'خطأ في المراجعة النهائية.'
+          : `خطأ في المراجعة النهائية: ${apiErr.rawLine}`
       );
     } finally {
       setLoadingReview(false);

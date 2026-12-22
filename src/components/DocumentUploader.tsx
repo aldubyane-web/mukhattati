@@ -12,6 +12,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { SAMPLE_PRESETS } from '../utils/sbcRulesEngine';
+import { convertPdfFileToImages, MAX_PDF_PAGES } from '../utils/pdfToImages';
 
 interface DocumentUploaderProps {
   onAnalyze: (payload: {
@@ -52,26 +53,58 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   const [licenseFiles, setLicenseFiles] = useState<{ data: string; mimeType: string; name: string }[]>([]);
   const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [isConvertingPdf, setIsConvertingPdf] = useState(false);
+  const [pdfNotice, setPdfNotice] = useState<string[]>([]);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const fileInputRefQarar = useRef<HTMLInputElement>(null);
   const fileInputRefLicense = useRef<HTMLInputElement>(null);
 
-  const readFiles = (fileList: FileList, type: 'qarar' | 'license') => {
-    Array.from(fileList).forEach((file: File) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = reader.result as string;
-        const fileObj = { data: base64, mimeType: inferMimeType(file), name: file.name };
-        if (type === 'qarar') {
-          setQararFiles((prev) => [...prev, fileObj]);
-        } else {
-          setLicenseFiles((prev) => [...prev, fileObj]);
+  const readFiles = async (fileList: FileList, type: 'qarar' | 'license') => {
+    const incoming = Array.from(fileList);
+    setPdfError(null);
+
+    for (const file of incoming) {
+      const mime = inferMimeType(file);
+      if (mime === 'application/pdf') {
+        setIsConvertingPdf(true);
+        try {
+          const result = await convertPdfFileToImages(file, MAX_PDF_PAGES);
+          if (type === 'qarar') {
+            setQararFiles((prev) => [...prev, ...result.images]);
+          } else {
+            setLicenseFiles((prev) => [...prev, ...result.images]);
+          }
+          if (result.truncated) {
+            setPdfNotice((prev) => [
+              ...prev,
+              `الملف «${file.name}» يحتوي على ${result.totalPages} صفحة — تم تحويل وإرسال أول ${MAX_PDF_PAGES} صفحات فقط كصور.`,
+            ]);
+          }
+          setSelectedPreset(null);
+          onDismissFeedback?.();
+        } catch (err: any) {
+          const rawMsg = err?.message || String(err);
+          setPdfError(`تعذر تحويل ملف PDF «${file.name}» إلى صور داخل المتصفح — ${rawMsg}`);
+        } finally {
+          setIsConvertingPdf(false);
         }
-        setSelectedPreset(null);
-        onDismissFeedback?.();
-      };
-      reader.readAsDataURL(file);
-    });
+      } else {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const base64 = reader.result as string;
+          const fileObj = { data: base64, mimeType: mime, name: file.name };
+          if (type === 'qarar') {
+            setQararFiles((prev) => [...prev, fileObj]);
+          } else {
+            setLicenseFiles((prev) => [...prev, fileObj]);
+          }
+          setSelectedPreset(null);
+          onDismissFeedback?.();
+        };
+        reader.readAsDataURL(file);
+      }
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, type: 'qarar' | 'license') => {
@@ -104,6 +137,8 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
     setSelectedPreset(key);
     setQararFiles([]);
     setLicenseFiles([]);
+    setPdfNotice([]);
+    setPdfError(null);
     onDismissFeedback?.();
     onAnalyze({ presetKey: key });
   };
@@ -171,6 +206,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 setQararFiles([]);
+                if (licenseFiles.length === 0) setPdfNotice([]);
               }}
               className="absolute top-2.5 left-2.5 p-1.5 rounded-lg bg-[#0A0F1C]/90 text-red-400 hover:bg-red-500/20 border border-[#1E293B] cursor-pointer"
               title="حذف الملفات المرفقة"
@@ -237,6 +273,7 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
               onClick={(e) => {
                 e.stopPropagation();
                 setLicenseFiles([]);
+                if (qararFiles.length === 0) setPdfNotice([]);
               }}
               className="absolute top-2.5 left-2.5 p-1.5 rounded-lg bg-[#0A0F1C]/90 text-red-400 hover:bg-red-500/20 border border-[#1E293B] cursor-pointer"
               title="حذف الملفات المرفقة"
@@ -273,13 +310,39 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
         </div>
       </div>
 
+      {/* PDF conversion status / truncation notice / conversion error */}
+      {isConvertingPdf && (
+        <div className="mt-3 p-3 rounded-xl bg-[#0A0F1C] border border-[#3B82F6]/40 text-xs text-[#93C5FD] flex items-center gap-2 font-bold">
+          <div className="w-4 h-4 border-2 border-[#3B82F6]/30 border-t-[#3B82F6] rounded-full animate-spin shrink-0" />
+          <span>جاري تحويل صفحات ملف PDF إلى صور عالية الوضوح داخل المتصفح...</span>
+        </div>
+      )}
+
+      {pdfNotice.length > 0 && !isConvertingPdf && (
+        <div className="mt-3 p-3 rounded-xl bg-amber-950/35 border border-[#F59E0B]/45 text-xs text-[#FDE68A] space-y-1">
+          {pdfNotice.map((msg, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
+              <span>{msg}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {pdfError && !isConvertingPdf && (
+        <div className="mt-3 p-3 rounded-xl bg-red-950/40 border border-red-500/50 text-xs text-red-100 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+          <span className="break-words">{pdfError}</span>
+        </div>
+      )}
+
       {/* Action CTA Button when files are attached */}
       {(qararFiles.length > 0 || licenseFiles.length > 0) && (
         <div className="mt-4 flex justify-center">
           <button
             id="btn-analyze-attached-files"
             onClick={handleStartAnalysis}
-            disabled={isLoading}
+            disabled={isLoading || isConvertingPdf}
             className="w-full sm:w-auto px-8 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D98A00] text-slate-950 font-bold text-xs sm:text-sm shadow-md shadow-[#F59E0B]/25 flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer"
           >
             {isLoading ? (
@@ -360,12 +423,12 @@ export const DocumentUploader: React.FC<DocumentUploaderProps> = ({
 
       {/* Error Alert if Gemini analysis failed */}
       {analysisError && !isLoading && (
-        <div className="mt-5 p-4 rounded-xl bg-red-950/40 border border-red-500/50 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
+        <div className="mt-5 p-4 rounded-xl bg-red-950/40 border border-red-500/50 text-xs flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
             <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-            <div>
-              <h4 className="font-bold text-red-300 text-sm mb-0.5">تعذر إتمام التحليل الآلي للمستند</h4>
-              <p className="text-red-100/90 leading-relaxed">{analysisError}</p>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <h4 className="font-bold text-red-300 text-sm">تعذر إتمام التحليل الآلي للمستند</h4>
+              <p className="text-red-100/90 leading-relaxed whitespace-pre-line break-words">{analysisError}</p>
             </div>
           </div>
           <button

@@ -1,4 +1,5 @@
 import { StructuredAgentCallOptions } from './geminiClient';
+import { extractApiErrorDetails } from '../utils/apiErrorFormat';
 
 export const CLIENT_OPENAI_MODEL_PRIMARY = 'gpt-4.1-mini';
 export const CLIENT_OPENAI_MODEL_FALLBACK = 'gpt-4o-mini';
@@ -103,16 +104,29 @@ export async function callOpenAIStructured<T>(
       );
 
       if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        const apiMsg =
-          errBody?.error?.message ||
-          `فشل طلب OpenAI (HTTP ${response.status})`;
-        if (response.status === 401 || response.status === 403) {
-          throw new Error(
-            `تعذر المصادقة مع OpenAI: تحقق من صحة المفتاح VITE_OPENAI_API_KEY (${apiMsg})`
-          );
+        const rawBody = await response.text().catch(() => '');
+        let apiMsg = rawBody.trim();
+        try {
+          const parsed = rawBody ? JSON.parse(rawBody) : null;
+          if (parsed?.error?.message) {
+            apiMsg = parsed.error.message;
+          }
+        } catch {
+          // Keep raw response body verbatim
         }
-        throw new Error(apiMsg);
+        if (!apiMsg) {
+          apiMsg = response.statusText || 'OpenAI API request failed';
+        }
+        const statusLabel = `[HTTP ${response.status}] ${apiMsg}`;
+        const err: any =
+          response.status === 401 || response.status === 403
+            ? new Error(
+                `تعذر المصادقة مع OpenAI: تحقق من صحة المفتاح VITE_OPENAI_API_KEY — ${statusLabel}`
+              )
+            : new Error(statusLabel);
+        err.apiStatus = response.status;
+        err.apiMessage = apiMsg;
+        throw err;
       }
 
       const data = await response.json();
@@ -132,7 +146,13 @@ export async function callOpenAIStructured<T>(
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('تعذر تنفيذ طلب وكيل OpenAI.');
+  if (lastError instanceof MissingClientOpenAIKeyError) {
+    throw lastError;
+  }
+
+  const details = extractApiErrorDetails(lastError);
+  const wrapped: any = new Error(details.rawLine || 'تعذر تنفيذ طلب وكيل OpenAI.');
+  wrapped.apiStatus = details.status;
+  wrapped.apiMessage = details.message;
+  throw wrapped;
 }

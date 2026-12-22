@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { extractApiErrorDetails } from '../utils/apiErrorFormat';
 
 export const CLIENT_GEMINI_MODEL_PRIMARY = 'gemini-helium';
 export const CLIENT_GEMINI_MODEL_FALLBACK = 'gemini-3.5-flash-lite';
@@ -126,9 +127,15 @@ export async function callGeminiStructured<T>(
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('تعذر تنفيذ طلب وكيل Gemini.');
+  if (lastError instanceof MissingClientGeminiKeyError) {
+    throw lastError;
+  }
+
+  const details = extractApiErrorDetails(lastError);
+  const wrapped: any = new Error(details.rawLine || 'تعذر تنفيذ طلب وكيل Gemini.');
+  wrapped.apiStatus = details.status;
+  wrapped.apiMessage = details.message;
+  throw wrapped;
 }
 
 export function isMissingKeyError(err: unknown): boolean {

@@ -137,6 +137,63 @@ async function generateContentWithFallback(
   throw lastError || new Error('فشل الاتصال بمحرك الذكاء الاصطناعي Gemini');
 }
 
+// Helper: Extract exact HTTP status code and verbatim raw error message from Gemini SDK / network errors
+function extractServerApiError(err: any): {
+  httpStatus: number;
+  apiStatus: string | number | null;
+  apiMessage: string;
+} {
+  let apiStatus: string | number | null =
+    err?.status ?? err?.statusCode ?? err?.code ?? err?.response?.status ?? err?.error?.code ?? null;
+  let apiMessage =
+    (typeof err?.error?.message === 'string' && err.error.message.trim()) ||
+    (typeof err?.message === 'string' && err.message.trim()) ||
+    (() => {
+      try {
+        return JSON.stringify(err);
+      } catch {
+        return String(err ?? 'Unknown error');
+      }
+    })();
+
+  // Unwrap embedded JSON error payload from @google/genai ApiError
+  if (apiMessage.startsWith('{') && apiMessage.includes('"error"')) {
+    try {
+      const parsed = JSON.parse(apiMessage);
+      if (parsed?.error) {
+        if (apiStatus === null && (parsed.error.code ?? parsed.error.status)) {
+          apiStatus = parsed.error.code ?? parsed.error.status;
+        }
+        if (typeof parsed.error.message === 'string' && parsed.error.message.trim()) {
+          apiMessage = parsed.error.message.trim();
+        }
+      }
+    } catch {
+      // preserve verbatim text
+    }
+  }
+
+  const numericCandidate =
+    typeof apiStatus === 'number'
+      ? apiStatus
+      : typeof err?.status === 'number'
+      ? err.status
+      : typeof err?.code === 'number'
+      ? err.code
+      : null;
+
+  const httpStatus =
+    numericCandidate !== null && numericCandidate >= 400 && numericCandidate < 600
+      ? numericCandidate
+      : 502;
+
+  return {
+    httpStatus,
+    apiStatus: apiStatus ?? httpStatus,
+    apiMessage,
+  };
+}
+
 // Helper: Normalize literal string without inventing defaults
 function normalizeLiteralText(val: any): string {
   if (typeof val !== 'string') return 'غير مقروء بوضوح';
@@ -223,7 +280,7 @@ app.post('/api/analyze-documents', async (req, res) => {
       }
 
       const contentsParts: any[] = [];
-      const targetFiles = files.slice(0, 3);
+      const targetFiles = files.slice(0, 20);
 
       targetFiles.forEach((file: { data: string; mimeType: string; name: string }) => {
         const cleanBase64 = file.data.includes('base64,')
@@ -380,14 +437,15 @@ app.post('/api/analyze-documents', async (req, res) => {
               },
             },
           },
-          45000
+          60000
         );
       } catch (visionErr: any) {
-        const status = visionErr?.status || visionErr?.code;
-        const msg = visionErr?.message || 'تعذر الاتصال بخدمة Gemini API لتحليل المستند.';
-        const httpStatus = typeof status === 'number' && status >= 400 && status < 600 ? status : 502;
+        const { httpStatus, apiStatus, apiMessage } = extractServerApiError(visionErr);
+        console.error('Gemini vision error:', { httpStatus, apiStatus, apiMessage });
         return res.status(httpStatus).json({
-          error: `فشل قراءة المستند عبر Gemini API: ${msg}. يرجى المحاولة بصورة أوضح أو استخدام الإدخال اليدوي.`,
+          error: 'فشل قراءة المستند عبر Gemini API. يرجى المحاولة بصورة أوضح أو استخدام الإدخال اليدوي.',
+          apiStatus,
+          apiMessage,
         });
       }
 
@@ -820,7 +878,12 @@ app.post('/api/analyze-documents', async (req, res) => {
     res.json(result);
   } catch (error: any) {
     console.error('Error analyzing document:', error);
-    res.status(500).json({ error: error.message || 'فشل في تحليل المستندات' });
+    const { httpStatus, apiStatus, apiMessage } = extractServerApiError(error);
+    res.status(httpStatus === 502 ? 500 : httpStatus).json({
+      error: 'فشل في تحليل المستندات.',
+      apiStatus,
+      apiMessage,
+    });
   }
 });
 
@@ -857,9 +920,12 @@ app.post('/api/refine-blueprint', async (req, res) => {
     });
   } catch (err: any) {
     console.error('Error in refine-blueprint:', err);
-    const status = err?.status || err?.code;
-    const httpStatus = typeof status === 'number' && status >= 400 && status < 600 ? status : 500;
-    res.status(httpStatus).json({ error: err.message || 'خطأ في معالجة طلب التعديل' });
+    const { httpStatus, apiStatus, apiMessage } = extractServerApiError(err);
+    res.status(httpStatus === 502 ? 500 : httpStatus).json({
+      error: `خطأ في معالجة طلب التعديل (${apiStatus}): ${apiMessage}`,
+      apiStatus,
+      apiMessage,
+    });
   }
 });
 

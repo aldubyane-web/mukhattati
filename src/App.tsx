@@ -175,17 +175,22 @@ export function App() {
         setSelectedFacadeId(null);
         fetchLuxuryFacades(typedResult.landData, typedResult.blueprints.optimal);
       } else if (hasUploadedFiles) {
-        setAnalysisError(
+        const generalMsg =
           data?.error ||
-            'تعذر قراءة المستند المرفق عبر Gemini API. يرجى التحقق من وضوح الملف أو استخدام الإدخال اليدوي.'
-        );
+          'تعذر قراءة المستند المرفق عبر Gemini API. يرجى التحقق من وضوح الملف أو استخدام الإدخال اليدوي.';
+        const rawStatus = data?.apiStatus ?? res.status;
+        const rawApiMsg = data?.apiMessage ? String(data.apiMessage).trim() : '';
+        const detailLine = rawApiMsg
+          ? `\nتفاصيل الخطأ من الـAPI [HTTP/Code: ${rawStatus}]: ${rawApiMsg}`
+          : `\nرمز الحالة: [HTTP ${res.status}]`;
+        setAnalysisError(`${generalMsg}${detailLine}`);
       } else {
         fallbackClientEngine(payload);
       }
     } catch (err: any) {
       if (hasUploadedFiles) {
         setAnalysisError(
-          `حدث خطأ في الاتصال بالخادم أثناء تحليل الملف: ${err?.message || 'خطأ غير متوقع'}. يمكنك استخدام الإدخال اليدوي للأبعاد.`
+          `حدث خطأ في الاتصال بالخادم أثناء تحليل الملف. يمكنك استخدام الإدخال اليدوي للأبعاد.\nتفاصيل الخطأ: ${err?.message || String(err)}`
         );
       } else {
         console.warn('Using client-side SBC calculation engine:', err);
